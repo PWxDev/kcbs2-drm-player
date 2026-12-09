@@ -4,6 +4,8 @@ A standalone, native C++17 desktop player and real-time decoder for **KCBS-2** (
 
 Instead of offline Python batch scripts, `kcbs2-drm-player` runs the full **DRM Mode B → 716 B DU → 1,200 ms 4-Role EVS 13.2 kbps** decryption and synthesis pipeline in real time (~330 ms mean vs. 1,200 ms superframe budget), complete with live RF FFT, waterfall, constellations, channel impulse response, 4-role EVS mode telemetry, and Korean UTF-16LE live subtitles.
 
+![KCBS2 DRM Player running live 4-role EVS decode](docs/screenshot-main.png)
+
 ---
 
 ## Features
@@ -106,11 +108,13 @@ And full cross-date regression on fresh December 6, 2026 UberSDR `iq48` captures
 
 ---
 
-## Third-Party Code & Licensing Notice
+## License & Third-Party Notices
 
-This repository bundles unmodified/adapted upstream DSP components under their respective terms:
-- **`third_party/dream/`**: Dream DRM receiver sources (**GPLv2**; see `third_party/dream/COPYING` and `third_party/dream/SDRPP-NOTICE.md`). Because Dream is GPLv2 and links into `kcbs2-drm-player`, this standalone player distributes under GPLv2-compatible terms for its integrated Dream components.
-- **`third_party/fdk-aac/`**: Fraunhofer FDK AAC Codec Library (`third_party/fdk-aac/NOTICE` and `SDRPP-NOTICE.md`).
+`kcbs2-drm-player` (`src/` and `core/`) is licensed under the **GNU General Public License v2.0 or later (GPL-2.0-or-later)** — see [LICENSE](LICENSE), matching the statically linked Dream DRM receiver (`GPL-2.0+`) and upstream SDR++ `radio` module lineage.
+
+Bundled third-party components retain their original notices and respective licenses:
+- **`third_party/dream/`**: Dream DRM receiver sources (**GPL-2.0-or-later**; see `third_party/dream/COPYING` and `third_party/dream/SDRPP-NOTICE.md`).
+- **`third_party/fdk-aac/`**: Fraunhofer FDK AAC Codec Library (`third_party/fdk-aac/NOTICE` and `third_party/fdk-aac/SDRPP-NOTICE.md`).
 - **`third_party/speexdsp/`**: SpeexDSP resampler (**BSD-3-Clause**).
 - **`third_party/imgui/`**: Dear ImGui v1.87 (**MIT**).
 - **`third_party/evs/`**: 3GPP TS 26.443 Floating-Point EVS reference C sources (subject to 3GPP reference software terms / proprietary notice in those headers; verify redistribution permissions in your jurisdiction before commercial distribution).
