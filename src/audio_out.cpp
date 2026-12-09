@@ -1,0 +1,237 @@
+#include "audio_out.h"
+
+#include <fcntl.h>
+#include <portaudio.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace player {
+
+namespace {
+constexpr int kAudioRate = 48000;
+constexpr size_t kRingCapacityFrames = 48000 * 2; // 2 seconds max stereo buffer
+
+struct ScopedStderrSilence {
+    int savedFd = -1;
+    ScopedStderrSilence() {
+        const int devNull = ::open("/dev/null", O_WRONLY);
+        if (devNull >= 0) {
+            savedFd = ::dup(STDERR_FILENO);
+            if (savedFd >= 0) {
+                ::dup2(devNull, STDERR_FILENO);
+            }
+            ::close(devNull);
+        }
+    }
+    ~ScopedStderrSilence() {
+        if (savedFd >= 0) {
+            ::dup2(savedFd, STDERR_FILENO);
+            ::close(savedFd);
+        }
+    }
+};
+} // namespace
+
+AudioOut::AudioOut() : ring_(kRingCapacityFrames * 2, 0.0f) {}
+
+AudioOut::~AudioOut() {
+    stopWavRecording();
+    stop();
+}
+
+int AudioOut::paCallback(const void*, void* output, unsigned long frameCount,
+                         const void*, unsigned long, void* userData) {
+    auto* self = static_cast<AudioOut*>(userData);
+    self->renderFrames(static_cast<float*>(output), frameCount);
+    return paContinue;
+}
+
+void AudioOut::renderFrames(float* out, unsigned long frameCount) {
+    const float vol = muted_.load(std::memory_order_relaxed) ? 0.0f : volume_.load(std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lk(ringMtx_);
+    const size_t avail = size_;
+    const size_t take = std::min(size_t(frameCount), avail);
+    for (size_t i = 0; i < take; ++i) {
+        const size_t idx = (head_ + i) % kRingCapacityFrames;
+        out[2 * i] = std::clamp(ring_[2 * idx] * vol, -1.0f, 1.0f);
+        out[2 * i + 1] = std::clamp(ring_[2 * idx + 1] * vol, -1.0f, 1.0f);
+    }
+    head_ = (head_ + take) % kRingCapacityFrames;
+    size_ -= take;
+    if (take < size_t(frameCount)) {
+        std::memset(out + take * 2, 0, (size_t(frameCount) - take) * 2 * sizeof(float));
+        if (avail == 0 && running_) {
+            underruns_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+}
+
+bool AudioOut::start() {
+    if (running_) return true;
+    if (!paInitialized_) {
+        PaError err = paNoError;
+        {
+            ScopedStderrSilence quiet;
+            err = Pa_Initialize();
+        }
+        if (err != paNoError) {
+            std::lock_guard<std::mutex> lk(statusMtx_);
+            status_ = std::string("PortAudio init failed: ") + Pa_GetErrorText(err);
+            return false;
+        }
+        paInitialized_ = true;
+    }
+
+    PaStream* s = nullptr;
+    const PaError err = Pa_OpenDefaultStream(
+        &s,
+        0,
+        2,
+        paFloat32,
+        double(kAudioRate),
+        1024,
+        reinterpret_cast<PaStreamCallback*>(&AudioOut::paCallback),
+        this
+    );
+    if (err != paNoError) {
+        std::lock_guard<std::mutex> lk(statusMtx_);
+        status_ = std::string("PortAudio open failed: ") + Pa_GetErrorText(err);
+        return false;
+    }
+
+    const PaError serr = Pa_StartStream(s);
+    if (serr != paNoError) {
+        Pa_CloseStream(s);
+        std::lock_guard<std::mutex> lk(statusMtx_);
+        status_ = std::string("PortAudio start failed: ") + Pa_GetErrorText(serr);
+        return false;
+    }
+
+    stream_ = s;
+    running_ = true;
+    {
+        std::lock_guard<std::mutex> lk(statusMtx_);
+        status_ = "48 kHz Stereo Active";
+    }
+    return true;
+}
+
+void AudioOut::stop() {
+    if (stream_) {
+        Pa_StopStream(static_cast<PaStream*>(stream_));
+        Pa_CloseStream(static_cast<PaStream*>(stream_));
+        stream_ = nullptr;
+    }
+    running_ = false;
+    if (paInitialized_) {
+        Pa_Terminate();
+        paInitialized_ = false;
+    }
+    clearBuffer();
+    std::lock_guard<std::mutex> lk(statusMtx_);
+    status_ = "Audio stopped";
+}
+
+void AudioOut::clearBuffer() {
+    std::lock_guard<std::mutex> lk(ringMtx_);
+    head_ = 0;
+    tail_ = 0;
+    size_ = 0;
+}
+
+void AudioOut::pushPcm(const std::array<float, 2>* frames, size_t count) {
+    if (!frames || count == 0) return;
+
+    {
+        std::lock_guard<std::mutex> lk(ringMtx_);
+        for (size_t i = 0; i < count; ++i) {
+            if (size_ >= kRingCapacityFrames) {
+                head_ = (head_ + 1) % kRingCapacityFrames;
+                --size_;
+                overflows_.fetch_add(1, std::memory_order_relaxed);
+            }
+            ring_[2 * tail_] = frames[i][0];
+            ring_[2 * tail_ + 1] = frames[i][1];
+            tail_ = (tail_ + 1) % kRingCapacityFrames;
+            ++size_;
+        }
+    }
+
+    if (recording_.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> wlk(wavMtx_);
+        if (wavFile_.is_open()) {
+            std::vector<int16_t> pcm(count * 2);
+            for (size_t i = 0; i < count; ++i) {
+                pcm[2 * i] = int16_t(std::clamp(frames[i][0], -1.0f, 1.0f) * 32767.0f);
+                pcm[2 * i + 1] = int16_t(std::clamp(frames[i][1], -1.0f, 1.0f) * 32767.0f);
+            }
+            wavFile_.write(reinterpret_cast<const char*>(pcm.data()), std::streamsize(pcm.size() * sizeof(int16_t)));
+            wavDataBytes_ += uint64_t(pcm.size() * sizeof(int16_t));
+        }
+    }
+}
+
+bool AudioOut::startWavRecording(const std::string& path) {
+    stopWavRecording();
+    std::lock_guard<std::mutex> wlk(wavMtx_);
+    wavFile_.open(path, std::ios::binary | std::ios::trunc);
+    if (!wavFile_.is_open()) return false;
+
+    uint8_t hdr[44]{};
+    std::memcpy(hdr, "RIFF", 4);
+    std::memcpy(hdr + 8, "WAVEfmt ", 8);
+    uint32_t fmtSize = 16;
+    uint16_t audioFmt = 1;
+    uint16_t channels = 2;
+    uint32_t sr = 48000;
+    uint32_t byteRate = 48000 * 2 * 2;
+    uint16_t blockAlign = 4;
+    uint16_t bps = 16;
+    std::memcpy(hdr + 16, &fmtSize, 4);
+    std::memcpy(hdr + 20, &audioFmt, 2);
+    std::memcpy(hdr + 22, &channels, 2);
+    std::memcpy(hdr + 24, &sr, 4);
+    std::memcpy(hdr + 28, &byteRate, 4);
+    std::memcpy(hdr + 32, &blockAlign, 2);
+    std::memcpy(hdr + 34, &bps, 2);
+    std::memcpy(hdr + 36, "data", 4);
+    wavFile_.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    wavPath_ = path;
+    wavDataBytes_ = 0;
+    recording_.store(true, std::memory_order_relaxed);
+    return true;
+}
+
+void AudioOut::stopWavRecording() {
+    std::lock_guard<std::mutex> wlk(wavMtx_);
+    recording_.store(false, std::memory_order_relaxed);
+    if (wavFile_.is_open()) {
+        const uint32_t dataSz = uint32_t(std::min<uint64_t>(wavDataBytes_, 0x7FFFFFFFUL));
+        const uint32_t riffSz = 36u + dataSz;
+        wavFile_.seekp(4);
+        wavFile_.write(reinterpret_cast<const char*>(&riffSz), 4);
+        wavFile_.seekp(40);
+        wavFile_.write(reinterpret_cast<const char*>(&dataSz), 4);
+        wavFile_.close();
+    }
+}
+
+std::string AudioOut::recordingPath() const {
+    std::lock_guard<std::mutex> wlk(wavMtx_);
+    return wavPath_;
+}
+
+std::string AudioOut::statusText() const {
+    std::lock_guard<std::mutex> lk(statusMtx_);
+    return status_;
+}
+
+size_t AudioOut::bufferedFrames() const {
+    std::lock_guard<std::mutex> lk(ringMtx_);
+    return size_;
+}
+
+} // namespace player

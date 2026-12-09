@@ -1,0 +1,193 @@
+#include "rtlsdr_source.h"
+
+#include <dlfcn.h>
+
+#include <cmath>
+#include <vector>
+
+namespace player {
+
+namespace {
+struct RtlSdrApi {
+    void* handle = nullptr;
+    uint32_t (*get_device_count)(void) = nullptr;
+    const char* (*get_device_name)(uint32_t) = nullptr;
+    int (*get_device_usb_strings)(uint32_t, char*, char*, char*) = nullptr;
+    int (*open)(void**, uint32_t) = nullptr;
+    int (*close)(void*) = nullptr;
+    int (*set_center_freq)(void*, uint32_t) = nullptr;
+    int (*set_sample_rate)(void*, uint32_t) = nullptr;
+    int (*set_tuner_gain_mode)(void*, int) = nullptr;
+    int (*set_tuner_gain)(void*, int) = nullptr;
+    int (*set_agc_mode)(void*, int) = nullptr;
+    int (*set_direct_sampling)(void*, int) = nullptr;
+    int (*reset_buffer)(void*) = nullptr;
+    int (*read_async)(void*, void (*)(unsigned char*, uint32_t, void*), void*, uint32_t, uint32_t) = nullptr;
+    int (*cancel_async)(void*) = nullptr;
+    bool ok = false;
+
+    RtlSdrApi() {
+        handle = dlopen("librtlsdr.so.0", RTLD_LAZY | RTLD_LOCAL);
+        if (!handle) handle = dlopen("librtlsdr.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!handle) return;
+        get_device_count = reinterpret_cast<decltype(get_device_count)>(dlsym(handle, "rtlsdr_get_device_count"));
+        get_device_name = reinterpret_cast<decltype(get_device_name)>(dlsym(handle, "rtlsdr_get_device_name"));
+        get_device_usb_strings = reinterpret_cast<decltype(get_device_usb_strings)>(dlsym(handle, "rtlsdr_get_device_usb_strings"));
+        open = reinterpret_cast<decltype(open)>(dlsym(handle, "rtlsdr_open"));
+        close = reinterpret_cast<decltype(close)>(dlsym(handle, "rtlsdr_close"));
+        set_center_freq = reinterpret_cast<decltype(set_center_freq)>(dlsym(handle, "rtlsdr_set_center_freq"));
+        set_sample_rate = reinterpret_cast<decltype(set_sample_rate)>(dlsym(handle, "rtlsdr_set_sample_rate"));
+        set_tuner_gain_mode = reinterpret_cast<decltype(set_tuner_gain_mode)>(dlsym(handle, "rtlsdr_set_tuner_gain_mode"));
+        set_tuner_gain = reinterpret_cast<decltype(set_tuner_gain)>(dlsym(handle, "rtlsdr_set_tuner_gain"));
+        set_agc_mode = reinterpret_cast<decltype(set_agc_mode)>(dlsym(handle, "rtlsdr_set_agc_mode"));
+        set_direct_sampling = reinterpret_cast<decltype(set_direct_sampling)>(dlsym(handle, "rtlsdr_set_direct_sampling"));
+        reset_buffer = reinterpret_cast<decltype(reset_buffer)>(dlsym(handle, "rtlsdr_reset_buffer"));
+        read_async = reinterpret_cast<decltype(read_async)>(dlsym(handle, "rtlsdr_read_async"));
+        cancel_async = reinterpret_cast<decltype(cancel_async)>(dlsym(handle, "rtlsdr_cancel_async"));
+        ok = get_device_count && get_device_name && open && close && set_center_freq &&
+             set_sample_rate && set_tuner_gain_mode && set_tuner_gain &&
+             reset_buffer && read_async && cancel_async;
+    }
+};
+
+RtlSdrApi& rtlApi() {
+    static RtlSdrApi api;
+    return api;
+}
+} // namespace
+
+bool RtlSdrSource::isAvailable() {
+    return rtlApi().ok;
+}
+
+std::vector<std::string> RtlSdrSource::listDevices() {
+    std::vector<std::string> out;
+    if (!rtlApi().ok) return out;
+    const uint32_t n = rtlApi().get_device_count();
+    for (uint32_t i = 0; i < n; ++i) {
+        const char* nm = rtlApi().get_device_name(i);
+        std::string label = "#" + std::to_string(i) + ": " + (nm ? nm : "RTL-SDR");
+        if (rtlApi().get_device_usb_strings) {
+            char mfg[256]{}, prod[256]{}, ser[256]{};
+            if (rtlApi().get_device_usb_strings(i, mfg, prod, ser) == 0) {
+                if (prod[0] != '\0') {
+                    label = "#" + std::to_string(i) + ": " + prod;
+                }
+                if (ser[0] != '\0') {
+                    label += " (SN: " + std::string(ser) + ")";
+                }
+            }
+        }
+        out.push_back(std::move(label));
+    }
+    return out;
+}
+
+RtlSdrSource::RtlSdrSource(RtlSdrConfig cfg) : cfg_(std::move(cfg)) {}
+
+RtlSdrSource::~RtlSdrSource() {
+    stop();
+}
+
+void RtlSdrSource::setStatus(const std::string& s) {
+    std::lock_guard<std::mutex> lk(statusMtx_);
+    status_ = s;
+}
+
+std::string RtlSdrSource::statusText() const {
+    std::lock_guard<std::mutex> lk(statusMtx_);
+    return status_;
+}
+
+void RtlSdrSource::asyncCb(unsigned char* buf, uint32_t len, void* ctx) {
+    auto* self = static_cast<RtlSdrSource*>(ctx);
+    if (!self || !self->running_.load(std::memory_order_relaxed) || !self->cb_) return;
+    const size_t n = len / 2;
+    std::vector<std::complex<float>> out(n);
+    constexpr float inv = 1.0f / 127.5f;
+    for (size_t i = 0; i < n; ++i) {
+        out[i] = {(float(buf[2 * i]) - 127.5f) * inv, (float(buf[2 * i + 1]) - 127.5f) * inv};
+    }
+    self->cb_(out.data(), n, self->cfg_.sampleRate);
+}
+
+bool RtlSdrSource::start(IqCallback cb) {
+    stop();
+    if (!rtlApi().ok) {
+        setStatus("librtlsdr.so.0 not installed");
+        return false;
+    }
+    if (rtlApi().get_device_count() == 0) {
+        setStatus("No RTL-SDR hardware detected");
+        return false;
+    }
+    const int rc = rtlApi().open(&dev_, uint32_t(std::max(0, cfg_.deviceIndex)));
+    if (rc != 0 || !dev_) {
+        if (rc == -6) {
+            setStatus("RTL-SDR #" + std::to_string(cfg_.deviceIndex) +
+                      " USB interface busy (rc=-6, claimed by another process) — select another device");
+        } else {
+            setStatus("Failed to open RTL-SDR device #" + std::to_string(cfg_.deviceIndex) +
+                      " (rc=" + std::to_string(rc) + ")");
+        }
+        dev_ = nullptr;
+        return false;
+    }
+
+    cb_ = std::move(cb);
+    rtlApi().set_sample_rate(dev_, uint32_t(cfg_.sampleRate));
+    if (rtlApi().set_direct_sampling) {
+        rtlApi().set_direct_sampling(dev_, cfg_.directSampling);
+    }
+    rtlApi().set_center_freq(dev_, uint32_t(cfg_.centerHz));
+    if (cfg_.agc) {
+        rtlApi().set_tuner_gain_mode(dev_, 0);
+        if (rtlApi().set_agc_mode) rtlApi().set_agc_mode(dev_, 1);
+    } else {
+        rtlApi().set_tuner_gain_mode(dev_, 1);
+        rtlApi().set_tuner_gain(dev_, int(std::llround(cfg_.gainDb * 10.0)));
+        if (rtlApi().set_agc_mode) rtlApi().set_agc_mode(dev_, 0);
+    }
+    rtlApi().reset_buffer(dev_);
+
+    running_.store(true, std::memory_order_relaxed);
+    setStatus("Streaming RTL-SDR (" + std::to_string(int(cfg_.sampleRate / 1e3)) + " kSPS)");
+    worker_ = std::thread([this]() {
+        rtlApi().read_async(dev_, &RtlSdrSource::asyncCb, this, 0, 16384);
+        running_.store(false, std::memory_order_relaxed);
+    });
+    return true;
+}
+
+void RtlSdrSource::stop() {
+    running_.store(false, std::memory_order_relaxed);
+    if (dev_ && rtlApi().ok) {
+        rtlApi().cancel_async(dev_);
+    }
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+    if (dev_ && rtlApi().ok) {
+        rtlApi().close(dev_);
+        dev_ = nullptr;
+    }
+    setStatus("Stopped");
+}
+
+bool RtlSdrSource::setFrequency(double hz) {
+    cfg_.centerHz = hz;
+    if (dev_ && rtlApi().ok) {
+        return rtlApi().set_center_freq(dev_, uint32_t(hz)) == 0;
+    }
+    return true;
+}
+
+bool RtlSdrSource::setGain(double gainDb) {
+    cfg_.gainDb = gainDb;
+    if (dev_ && rtlApi().ok && !cfg_.agc) {
+        return rtlApi().set_tuner_gain(dev_, int(std::llround(gainDb * 10.0))) == 0;
+    }
+    return true;
+}
+
+} // namespace player
