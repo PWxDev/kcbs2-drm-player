@@ -1,0 +1,688 @@
+/******************************************************************************\
+ *
+ * Copyright (c) 2013
+ *
+ * Author(s):
+ *  David Flamand
+ *
+ * Description:
+ *  AAC codec class
+ *
+ ******************************************************************************
+ *
+ * This program is free software; you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation; either version 2 of the License, or (at your option) any later
+ * version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU General Public License along with
+ * this program; if not, write to the Free Software Foundation, Inc.,
+ * 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
+ *
+\******************************************************************************/
+
+#include "fdk_aac_codec.h"
+#include "../util/CRC.h"
+#include <fdk-aac/aacenc_lib.h>
+#include <fdk-aac/FDK_audio.h>
+#include "src/SDC/SDC.h"
+#include <cstring>
+
+static void aacinfo(LIB_INFO& inf) {
+    LIB_INFO info[12];
+    memset(info, 0, sizeof(info));
+    aacDecoder_GetLibInfo(info);
+    stringstream version;
+    for(int i=0; info[i].module_id!=FDK_NONE && i<12; i++) {
+        if(info[i].module_id == FDK_AACDEC) {
+            inf = info[i];
+        }
+    }
+}
+
+FdkAacCodec::FdkAacCodec() :
+    hDecoder(nullptr), hEncoder(nullptr),bUsac(false),decode_buf()
+{
+    // Report FDK-AAC library information at startup
+    LIB_INFO info;
+    aacinfo(info);
+    if (info.module_id == FDK_AACDEC) {
+        cerr << "FDK-AAC library found: " << info.title
+             << " version " << info.versionStr
+             << " (" << info.build_date << ")" << endl;
+    }
+}
+
+
+FdkAacCodec::~FdkAacCodec()
+{
+	DecClose();
+	EncClose();
+}
+
+string
+FdkAacCodec::DecGetVersion()
+{
+    stringstream version;
+    LIB_INFO info;
+    aacinfo(info);
+    version << info.title << " version " << info.versionStr << " " << info.build_date << endl;
+    return version.str();
+}
+
+bool
+FdkAacCodec::CanDecode(CAudioParam::EAudCod eAudioCoding)
+{
+    LIB_INFO linfo;
+    aacinfo(linfo);
+    if(eAudioCoding == CAudioParam::AC_AAC) {
+        if((linfo.flags & CAPF_AAC_DRM_BSFORMAT) == 0) {
+            cerr << "aac but codec has no drm" << endl;
+            return false;
+        }
+        if((linfo.flags & CAPF_SBR_DRM_BS) ==0 ) {
+            cerr << "aac but  codec has no sbr" << endl;
+            return false;
+        }
+        if((linfo.flags & CAPF_SBR_PS_DRM) == 0) {
+            cerr << "aac but  codec has no parametric stereo" << endl;
+            return false;
+        }
+        return true;
+    }
+#ifdef HAVE_USAC
+    if(eAudioCoding == CAudioParam::AC_xHE_AAC) {
+        if((linfo.flags & CAPF_AAC_USAC) != 0)
+            return true;
+    }
+#endif
+    return false;
+}
+
+static void logAOT(const CStreamInfo& info) {
+    switch (info.aot) {
+    case AUDIO_OBJECT_TYPE::AOT_DRM_AAC:
+        cerr << " AAC";
+        break;
+    case AUDIO_OBJECT_TYPE::AOT_DRM_SBR:
+        cerr << " AAC+SBR";
+        break;
+    case AUDIO_OBJECT_TYPE::AOT_DRM_MPEG_PS:
+        cerr << " AAC+SBR+PS";
+        break;
+    case AUDIO_OBJECT_TYPE::AOT_DRM_SURROUND:
+        cerr << " AAC+Surround";
+        break;
+#ifdef HAVE_USAC
+    case AUDIO_OBJECT_TYPE::AOT_USAC:
+    case AUDIO_OBJECT_TYPE::AOT_DRM_USAC:
+        cerr << " xHE-AAC";
+        break;
+#endif
+    default:
+        cerr << "unknown object type";
+    }
+    if(info.extAot == AUDIO_OBJECT_TYPE::AOT_SBR) {
+        cerr << "+SBR";
+    }
+}
+    /*
+     * AC_ER_VCB11 1 means use  virtual codebooks
+     * AC_ER_RVLC  1 means use huffman codeword reordering
+     * AC_ER_HCR   1 means use virtual codebooks
+     * AC_SCALABLE AAC Scalable
+     * AC_ELD AAC-ELD
+     * AC_LD AAC-LD
+     * AC_ER ER syntax
+     * AC_BSAC BSAC
+     * AC_USAC USAC
+     * AC_RSV603DA RSVD60 3D audio
+     * AC_HDAAC HD-AAC
+     * AC_RSVD50 Rsvd50
+     * AC_SBR_PRESENT SBR present flag (from ASC)
+     * AC_SBRCRC  SBR CRC present flag. Only relevant for AAC-ELD for now.
+     * AC_PS_PRESENT PS present flag (from ASC or implicit)
+     * AC_MPS_PRESENT   MPS present flag (from ASC or implicit)
+     * AC_DRM DRM bit stream syntax
+     * AC_INDEP Independency flag
+     * AC_MPEGD_RES MPEG-D residual individual channel data.
+     * AC_SAOC_PRESENT SAOC Present Flag
+     * AC_DAB DAB bit stream syntax
+     * AC_ELD_DOWNSCALE ELD Downscaled playout
+     * AC_LD_MPS Low Delay MPS.
+     * AC_DRC_PRESENT  Dynamic Range Control (DRC) data found.
+     * AC_USAC_SCFGI3  USAC flag: If stereoConfigIndex is 3 the flag is set.
+     */
+
+static void logFlags(const CStreamInfo& info) {
+
+    if((info.flags & AC_USAC) == AC_USAC) {
+        cerr << "+USAC";
+    }
+    if((info.flags & AC_SBR_PRESENT) == AC_SBR_PRESENT) {
+        cerr << "+SBR";
+    }
+    if((info.flags & AC_SBRCRC) == AC_SBRCRC) {
+        cerr << "+SBR-CRC";
+    }
+    if((info.flags & AC_PS_PRESENT) == AC_PS_PRESENT) {
+        cerr << "+PS";
+    }
+    if((info.flags & AC_MPS_PRESENT) == AC_MPS_PRESENT) {
+        cerr << "+MPS";
+    }
+    if((info.flags & AC_INDEP) == AC_INDEP) {
+        cerr << " (independent)";
+    }
+}
+
+static void logNumbers(const CStreamInfo& info) {
+    cerr << " channels coded " << info.aacNumChannels
+         << " coded sample rate " << info.aacSampleRate
+         << " channels " << info.numChannels
+         << " channel config " << info.channelConfig
+         << " sample rate " << info.sampleRate
+         << " extended sample rate " << info.extSamplingRate
+         << " samples per frame " << info.aacSamplesPerFrame
+         << " decoded audio frame size " << info.frameSize
+         << " flags " << hex << info.flags << dec;
+    cerr << " channel 0 type " << int(info.pChannelType[0]) << " index " << int(info.pChannelIndices[0]);
+    if(info.numChannels==2)
+        cerr << " channel 1 type " << int(info.pChannelType[1]) << " index " << int(info.pChannelIndices[1]);
+}
+
+/*      FROM AACCodec:
+    In case of SBR, AAC sample rate is half the total sample rate. Length of output is doubled if SBR is used
+    if (AudioParam.eSBRFlag == CAudioParam::SB_USED)
+    {
+        iAudioSampleRate = iAACSampleRate * 2;
+    }
+    else
+    {
+        iAudioSampleRate = iAACSampleRate;
+    }
+*/
+
+bool
+FdkAacCodec::DecOpen(const CAudioParam& AudioParam, int& iAudioSampleRate)
+{
+    DecClose();
+    unsigned type9Size;
+    UCHAR *t9;
+    hDecoder = aacDecoder_Open (TRANSPORT_TYPE::TT_DRM, 3);
+
+    // provide a default value for iAudioSampleRate in case we can't do better. TODO xHEAAC
+    int iDefaultSampleRate;
+    switch (AudioParam.eAudioSamplRate)
+    {
+    case CAudioParam::AS_12KHZ:
+        iDefaultSampleRate = 12000;
+        break;
+
+    case CAudioParam::AS_24KHZ:
+        iDefaultSampleRate = 24000;
+        break;
+    default:
+        iDefaultSampleRate = 12000;
+        break;
+    }
+    if (AudioParam.eSBRFlag == CAudioParam::SB_USED)
+    {
+        iDefaultSampleRate = iDefaultSampleRate * 2;
+    }
+
+    if(hDecoder == nullptr) {
+        iAudioSampleRate = iDefaultSampleRate;
+        return false;
+    }
+
+    vector<uint8_t> type9 = AudioParam.getType9Bytes();
+    type9Size = unsigned(type9.size());
+    t9 = &type9[0];
+
+    //cerr << "type9 " << hex; for(size_t i=0; i<type9Size; i++) cerr << int(type9[i]) << " "; cerr << dec << endl;
+    AAC_DECODER_ERROR err = aacDecoder_ConfigRaw (hDecoder, &t9, &type9Size);
+    if(err == AAC_DEC_OK) {
+        CStreamInfo *pinfo = aacDecoder_GetStreamInfo(hDecoder);
+        if (pinfo==nullptr) {
+            cerr << "DecOpen No stream info" << endl;
+            iAudioSampleRate = iDefaultSampleRate;
+            return true;// TODO
+        }
+        cerr << "DecOpen";
+        logAOT(*pinfo);
+        logFlags(*pinfo);
+        //logNumbers(*pinfo);
+        cerr << endl;
+        iAudioSampleRate = pinfo->extSamplingRate;
+
+        if(iAudioSampleRate == 0) {
+            iAudioSampleRate = iDefaultSampleRate; // get from AudioParam if codec couldn't get it
+        }
+
+        if(pinfo->aot == AUDIO_OBJECT_TYPE::AOT_USAC) bUsac = true;
+#ifdef HAVE_USAC
+        else if(pinfo->aot == AUDIO_OBJECT_TYPE::AOT_DRM_USAC) bUsac = true;
+#endif
+        else bUsac = false;
+        // DRM static coreSbrFrameLengthIndex maps to native samples per channel.
+        // Keep the signalled size even before the first successfully decoded AU.
+        if (bUsac && type9.size() >= 3) {
+            const int sizes[] = {1024, 2048, 2048, 4096};
+            usacFrameSamples = sizes[type9[2] >> 6];
+        }
+
+        return true;
+    }
+    iAudioSampleRate = iDefaultSampleRate;  // get from AudioParam if codec couldn't get it
+    DecClose();
+    return false;
+ }
+
+CAudioCodec::EDecError FdkAacCodec::Decode(const vector<uint8_t>& audio_frame, uint8_t aac_crc_bits, CVector<_REAL>& left, CVector<_REAL>& right)
+{
+    writeFile(audio_frame);
+    if (hDecoder == nullptr) return CAudioCodec::DECODER_ERROR_UNKNOWN;
+    if (bUsac) {
+        // ES 201 980 5.3.1.2: CRC-16 covers the AU, excluding its last two bytes.
+        // FDK does not check this transport CRC; a corrupt AU can still return OK.
+        bool valid = audio_frame.size() >= 3;
+        if (valid) {
+            CCRC crc; crc.Reset(16);
+            for (size_t i = 0; i + 2 < audio_frame.size(); ++i) crc.AddByte(audio_frame[i]);
+            const size_t n = audio_frame.size();
+            valid = crc.CheckCRC((unsigned(audio_frame[n-2]) << 8) | audio_frame[n-1]);
+        }
+        if (!valid) {
+            // Never Fill corrupt bytes. Advance codec loss/concealment history once,
+            // then supply sized silence; the caller keeps CRC_ERROR status/timing.
+            aacDecoder_DecodeFrame(hDecoder, decode_buf,
+                                  int(sizeof(decode_buf)/sizeof(decode_buf[0])), AACDEC_CONCEAL);
+            left.Init(usacFrameSamples, 0.0);
+            right.Init(usacFrameSamples, 0.0);
+            return CAudioCodec::DECODER_ERROR_CRC;
+        }
+    }
+    vector<uint8_t> data;
+    uint8_t* pData;
+    UINT bufferSize;
+    if(bUsac) {
+        pData = const_cast<uint8_t*>(&audio_frame[0]);
+        bufferSize = UINT(audio_frame.size());
+    }
+    else {
+        data.resize(audio_frame.size()+1);
+        data[0] = aac_crc_bits;
+
+        for (size_t i = 0; i < audio_frame.size(); i++)
+            data[i + 1] = audio_frame[i];
+
+        pData = &data[0];
+        bufferSize = UINT(data.size());
+    }
+    UINT bytesValid = bufferSize;
+
+    AAC_DECODER_ERROR err = aacDecoder_Fill(hDecoder, &pData, &bufferSize, &bytesValid);
+    if(err != AAC_DEC_OK) {
+        cerr << "fill failed " << int(err) << endl;
+        return CAudioCodec::DECODER_ERROR_UNKNOWN;
+    }
+
+    CStreamInfo *pinfo = aacDecoder_GetStreamInfo(hDecoder);
+    if (pinfo==nullptr) return CAudioCodec::DECODER_ERROR_UNKNOWN;
+
+    //cerr << "Decode";
+    //logAOT(*pinfo);
+    //logFlags(*pinfo);
+    //logNumbers(*pinfo);
+    //cerr << endl;
+
+    if(err != AAC_DEC_OK) {
+        cerr << "Fill failed: " << err << endl;
+        return CAudioCodec::DECODER_ERROR_UNKNOWN;
+    }
+    //cerr << "aac decode after fill bufferSize " << bufferSize << ", bytesValid " << bytesValid << endl;
+    if (bytesValid != 0) {
+        cerr << "Unable to feed all " << bufferSize << " input bytes, bytes left " << bytesValid << endl;
+        return CAudioCodec::DECODER_ERROR_UNKNOWN;
+    }
+
+    // SDR++: stream dimensions may be unknown before the first access unit.
+    // Supply the actual capacity, then validate the dimensions after decoding.
+    size_t output_size = sizeof(decode_buf)/sizeof(decode_buf[0]);
+    memset(decode_buf, 0, sizeof(decode_buf));
+    err = aacDecoder_DecodeFrame(hDecoder, decode_buf, int(output_size), 0);
+
+    if(err == AAC_DEC_OK) {
+    }
+    else if(err == AAC_DEC_PARSE_ERROR) {
+        // Parse errors - return error (KiwiSDR behavior line 396-400)
+        cerr << "error parsing bitstream." << endl;
+        return CAudioCodec::DECODER_ERROR_UNKNOWN;
+    }
+    else if(err == AAC_DEC_CRC_ERROR) {
+        // CRC errors happen often with marginal signals (KiwiSDR comment line 411)
+        return CAudioCodec::DECODER_ERROR_CRC;
+    }
+#ifdef HAVE_USAC
+    else if(err == AAC_DEC_OUTPUT_BUFFER_TOO_SMALL) {
+        // Non-fatal - continue processing (KiwiSDR line 402-404, no return)
+        cerr << "The provided output buffer is too small." << endl;
+    }
+#endif
+    else if(err == AAC_DEC_OUT_OF_MEMORY) {
+        // Non-fatal - continue (KiwiSDR line 406-408, no return)
+        cerr << "Heap returned NULL pointer. Output buffer is invalid." << endl;
+    }
+    else if(err == AAC_DEC_UNKNOWN) {
+        // Non-fatal transient condition handled below via DECODER_ERROR_UNKNOWN return.
+    }
+    else if(err != AAC_DEC_OK) {
+        cerr << "other error " << hex << int(err) << dec << endl;
+    }
+
+    // Unified error check - KiwiSDR line 423-427
+    // PARSE_ERROR and CRC_ERROR already returned above
+    // Other errors checked here
+    if(err != AAC_DEC_OK) {
+        return CAudioCodec::DECODER_ERROR_UNKNOWN;
+    }
+
+    if(pinfo->frameSize<=0 || pinfo->numChannels<1 || pinfo->numChannels>2 ||
+       size_t(pinfo->frameSize)*size_t(pinfo->numChannels)>output_size)
+        return CAudioCodec::DECODER_ERROR_UNKNOWN;
+    left.Init(pinfo->frameSize, 0.0);
+    right.Init(pinfo->frameSize, 0.0);
+
+    if (pinfo->numChannels == 1)
+    {
+        // Preserve native per-channel PCM level when duplicating mono to L/R.
+        // These channels are played independently, not summed downstream.
+        for(int i = 0; i<pinfo->frameSize; i++) {
+            left[int(i)] = _REAL(decode_buf[i]);
+            right[int(i)] = _REAL(decode_buf[i]);
+        }
+    }
+    else
+    {
+        /* Stereo docs claim non-interleaved but we are getting interleaved! */
+        //cerr << "stereo " << iResOutBlockSize << endl;
+        for(int i = 0; i<pinfo->frameSize; i++) {
+            left[int(i)] = _REAL(decode_buf[2*i]);
+            right[int(i)] = _REAL(decode_buf[2*i+1]);
+        }
+    }
+    return CAudioCodec::DECODER_ERROR_OK;
+}
+
+void
+FdkAacCodec::DecClose()
+{
+    bUsac = false;
+    usacFrameSamples = 0;
+    if (hDecoder != nullptr)
+	{
+        aacDecoder_Close(hDecoder);
+        hDecoder = nullptr;
+	}
+}
+
+void
+FdkAacCodec::DecUpdate(CAudioParam&)
+{
+}
+
+
+string
+FdkAacCodec::EncGetVersion()
+{
+    /*
+    LIB_INFO info;
+    aacEncGetLibInfo(&info);
+    stringstream version;
+    version << int((info.version >> 24) & 0xff)
+            << '.'
+            << int((info.version >> 16) & 0xff)
+            << '.'
+            << int((info.version >> 8) & 0xff);
+    return version.str();
+    */
+    return "1.0";
+}
+
+bool
+FdkAacCodec::CanEncode(CAudioParam::EAudCod eAudioCoding)
+{
+    if(eAudioCoding != CAudioParam::AC_AAC)
+        return false;
+    if(hEncoder == nullptr) {
+        AACENC_ERROR r = aacEncOpen(&hEncoder, 0x01|0x02|0x04|0x08, 0); // allocate all modules except the metadata module, let library allocate channels in case we get to use MPS
+        if(r!=AACENC_OK) {
+            hEncoder = nullptr;
+            return false;
+        }
+        UINT aot = aacEncoder_GetParam(hEncoder, AACENC_AOT);
+        if(aot==AOT_DRM_AAC)
+                return true;
+        if(aot==AOT_DRM_SBR)
+                return true;
+        if(aot==AOT_DRM_MPEG_PS)
+                return true;
+        //if(aot==AOT_DRM_SURROUND)
+        //        return true;
+        r = aacEncoder_SetParam(hEncoder, AACENC_AOT, AOT_DRM_SBR);
+        aacEncoder_SetParam(hEncoder, AACENC_AOT, aot);
+        aacEncClose(&hEncoder);
+        hEncoder = nullptr;
+        return r==AACENC_OK;
+    }
+    else {
+        UINT aot = aacEncoder_GetParam(hEncoder, AACENC_AOT);
+        if(aot==AOT_DRM_AAC)
+                return true;
+        if(aot==AOT_DRM_SBR)
+                return true;
+        if(aot==AOT_DRM_MPEG_PS)
+                return true;
+        //if(aot==AOT_DRM_SURROUND)
+        //        return true;
+    }
+    return false;
+}
+
+bool
+FdkAacCodec::EncOpen(const CAudioParam& AudioParam, unsigned long& lNumSampEncIn, unsigned long& lMaxBytesEncOut)
+{
+    AACENC_ERROR r = aacEncOpen(&hEncoder, 0x01|0x02|0x04|0x08, 0); // allocate all modules except the metadata module, let library allocate channels in case we get to use MPS
+    if(r!=AACENC_OK) {
+        cerr << "error opening encoder " << r << endl;
+        return false;
+    }
+    /*
+     *  AOT_DRM_AAC      = 143,  Virtual AOT for DRM (ER-AAC-SCAL without SBR)
+     *  AOT_DRM_SBR      = 144,  Virtual AOT for DRM (ER-AAC-SCAL with SBR)
+     *  AOT_DRM_MPEG_PS  = 145,  Virtual AOT for DRM (ER-AAC-SCAL with SBR and MPEG-PS)
+     *  AOT_DRM_SURROUND = 146,  Virtual AOT for DRM Surround (ER-AAC-SCAL (+SBR) +MPS)
+     *  AOT_DRM_USAC     = 147   Virtual AOT for DRM with USAC
+     * NB decoder uses only AOT_DRM_AAC and puts SBR, PS in sub fields - what should we do with the encoder?
+     */
+    switch (AudioParam.eAudioMode) {
+    case CAudioParam::AM_RESERVED:break;
+    case CAudioParam::AM_MONO:
+        if(AudioParam.eSBRFlag) {
+            r = aacEncoder_SetParam(hEncoder, AACENC_AOT, AOT_DRM_SBR);
+        }
+        else {
+            r = aacEncoder_SetParam(hEncoder, AACENC_AOT, AOT_DRM_AAC); // OpenDigitalRadio version doesn't claim to support AOT_DRM_AAC
+        }
+        break;
+    case CAudioParam::AM_P_STEREO:
+        r = aacEncoder_SetParam(hEncoder, AACENC_AOT, AOT_DRM_MPEG_PS);
+        break;
+    case CAudioParam::AM_STEREO:
+        r = aacEncoder_SetParam(hEncoder, AACENC_AOT, AOT_DRM_SBR);
+        break;
+    //case CAudioParam::AM_SURROUND:
+        //r = aacEncoder_SetParam(hEncoder, AACENC_AOT, AOT_DRM_SURROUND);
+    }
+    if(r!=AACENC_OK) {
+        if(r==AACENC_INVALID_CONFIG) {
+            cerr << "invalid config setting DRM mode" << endl;
+        }
+        else {
+            cerr << "error setting DRM mode" << hex << r << dec << endl;
+        }
+        return false;
+    }
+    switch (AudioParam.eAudioSamplRate) {
+    case CAudioParam::AS_12KHZ:
+        r = aacEncoder_SetParam(hEncoder, AACENC_SAMPLERATE, 12000);
+        break;
+    case CAudioParam::AS_24KHZ:
+        r = aacEncoder_SetParam(hEncoder, AACENC_SAMPLERATE, 24000);
+        break;
+    case CAudioParam::AS_16KHZ:
+    case CAudioParam::AS_32KHZ:
+    case CAudioParam::AS_9_6KHZ:
+    case CAudioParam::AS_19_2KHZ:
+    case CAudioParam::AS_38_4KHZ:
+    case CAudioParam::AS_48KHZ:
+        ;
+    }
+    if(r!=AACENC_OK) {
+        cerr << "error setting sample rate " << hex << r << dec << endl;
+        return false;
+    }
+    switch (AudioParam.eAudioMode) {
+    case CAudioParam::AM_MONO:
+        r = aacEncoder_SetParam(hEncoder, AACENC_CHANNELMODE, MODE_1);
+        break;
+    case CAudioParam::AM_P_STEREO:
+        r = aacEncoder_SetParam(hEncoder, AACENC_CHANNELMODE, MODE_2);
+        break;
+    case CAudioParam::AM_STEREO:
+        r = aacEncoder_SetParam(hEncoder, AACENC_CHANNELMODE, MODE_2);
+       break;
+    case CAudioParam::AM_RESERVED:;
+    //case CAudioParam::AM_SURROUND:
+        //r = aacEncoder_SetParam(hEncoder, AACENC_CHANNELMODE, MODE_6_1); // TODO provide more options ES 201 980 6.4.3.10
+    }
+    if(r!=AACENC_OK) {
+        cerr << "error setting channel mode " << hex << r << dec << endl;
+        return false;
+    }
+    r = aacEncoder_SetParam(hEncoder, AACENC_TRANSMUX, TT_DRM); // OpenDigitalRadio doesn't have TT_DRM in it
+    if(r!=AACENC_OK) {
+        cerr << "error setting transport type " << hex << r << dec << endl;
+        return false;
+    }
+    r = aacEncoder_SetParam(hEncoder, AACENC_BITRATE,  1000*960*8/400);
+    if(r!=AACENC_OK) {
+        cerr << "error setting bitrate " << hex << r << dec << endl;
+        return false;
+    }
+    r = aacEncoder_SetParam(hEncoder, AACENC_GRANULE_LENGTH, 960); // might let us set frameLength
+    if(r!=AACENC_OK) {
+        cerr << "error setting frame length " << hex << r << dec << endl;
+        return false;
+    }
+    lNumSampEncIn=960;
+    lMaxBytesEncOut=769; // TODO
+    r = aacEncEncode(hEncoder, nullptr, nullptr, nullptr, nullptr);
+    if(r!=AACENC_OK) {
+        cerr << "error initialising encoder " << hex << r << dec << endl;
+        return false;
+    }
+    AACENC_InfoStruct info;
+    r = aacEncInfo(hEncoder, &info);
+    if(r!=AACENC_OK) {
+        cerr << "error getting encoder info " << hex << r << dec << endl;
+        return false;
+    }
+    cerr << "maxOutBufBytes " << info.maxOutBufBytes << endl;
+    cerr << "maxAncBytes " << info.maxAncBytes << endl;
+    cerr << "inputChannels " << info.inputChannels << endl;
+    cerr << "frameLength " << info.frameLength << endl;
+    cerr << "maxAncBytes " << info.maxAncBytes << endl;
+    return true;
+}
+
+int
+FdkAacCodec::Encode(CVector<_SAMPLE>&, unsigned long, CVector<uint8_t>&, unsigned long)
+{
+    int bytesEncoded = 0;
+    if (hEncoder != nullptr) {
+    }
+    return bytesEncoded;
+}
+
+void
+FdkAacCodec::EncClose()
+{
+    if (hEncoder != nullptr)
+	{
+        aacEncClose(&hEncoder);
+        hEncoder = nullptr;
+	}
+}
+
+void
+FdkAacCodec::EncSetBitrate(int iBitRate)
+{
+    if (hEncoder != nullptr)
+	{
+        aacEncoder_SetParam(hEncoder, AACENC_BITRATE, UINT(iBitRate));
+    }
+}
+
+void
+FdkAacCodec::EncUpdate(CAudioParam&)
+{
+}
+
+string
+FdkAacCodec::fileName(const CParameter& Parameters) const
+{
+    // Store AAC-data in file
+    stringstream ss;
+    ss << "aac_";
+
+    const CAudioParam& audioParam = Parameters.Service[unsigned(Parameters.GetCurSelAudioService())].AudioParam;
+
+//    Parameters.Lock(); // TODO CAudioSourceDecoder::InitInternal() already have the lock
+    if (audioParam.eAudioSamplRate == CAudioParam::AS_12KHZ)
+    {
+        ss << "12kHz_";
+    }
+    else
+        ss << "24kHz_";
+
+    switch (audioParam.eAudioMode)
+    {
+    case CAudioParam::AM_MONO:
+        ss << "mono";
+        break;
+
+    case CAudioParam::AM_P_STEREO:
+        ss << "pstereo";
+        break;
+
+    case CAudioParam::AM_STEREO:
+        ss << "stereo";
+        break;
+    case CAudioParam::AM_RESERVED:;
+    }
+
+    if (audioParam.eSBRFlag == CAudioParam::SB_USED)
+    {
+        ss << "_sbr";
+    }
+    ss << ".dat";
+
+    return ss.str();
+}

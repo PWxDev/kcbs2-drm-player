@@ -1,0 +1,4 @@
+https://github.com/xiph/speexdsp
+Commit: 7a158783df74efe7c2d1c6ee8363c1e695c71226
+Minimal standalone floating-point resampler subset; source notices retained.
+See COPYING. No local DSP changes to the imported SpeexDSP sources.

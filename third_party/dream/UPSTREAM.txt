@@ -1,0 +1,3 @@
+https://github.com/wwek/dream
+Commit: fddf0cc69d0085d864d35e43e761de76104cfb17
+Imported headless receiver sources; local changes documented in SDRPP-NOTICE.md.
