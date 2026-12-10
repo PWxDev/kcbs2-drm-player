@@ -4,6 +4,8 @@ All notable changes to `kcbs2-drm-player` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.1.3] - 2026-12-10
+
 ### Fixed
 - **Shortwave DRM Channel Filtering & RTL-SDR Blog V4 Support**:
   - Added a 129-tap ±7.5 kHz Blackman-Harris channel LPF at 48 kHz in [`src/dsp_ddc.cpp`](src/dsp_ddc.cpp) (plus fixed a 48 kHz passthrough state-reset bug in `DspDdc::configure`) to reject strong adjacent-channel AM broadcast carriers that previously overloaded Dream's AGC (verified on live `6.14 MHz` RTL-SDR Blog V4 IQ with `+40.9 dB` `+15 kHz` adjacent AM interference).
