@@ -17,6 +17,7 @@ struct RtlSdrApi {
     int (*set_center_freq)(void*, uint32_t) = nullptr;
     int (*set_sample_rate)(void*, uint32_t) = nullptr;
     int (*set_tuner_gain_mode)(void*, int) = nullptr;
+    int (*get_tuner_gains)(void*, int*) = nullptr;
     int (*set_tuner_gain)(void*, int) = nullptr;
     int (*set_agc_mode)(void*, int) = nullptr;
     int (*set_direct_sampling)(void*, int) = nullptr;
@@ -45,6 +46,7 @@ struct RtlSdrApi {
         dynlibSym(handle, "rtlsdr_set_center_freq", set_center_freq);
         dynlibSym(handle, "rtlsdr_set_sample_rate", set_sample_rate);
         dynlibSym(handle, "rtlsdr_set_tuner_gain_mode", set_tuner_gain_mode);
+        dynlibSym(handle, "rtlsdr_get_tuner_gains", get_tuner_gains);
         dynlibSym(handle, "rtlsdr_set_tuner_gain", set_tuner_gain);
         dynlibSym(handle, "rtlsdr_set_agc_mode", set_agc_mode);
         dynlibSym(handle, "rtlsdr_set_direct_sampling", set_direct_sampling);
@@ -60,6 +62,25 @@ struct RtlSdrApi {
 RtlSdrApi& rtlApi() {
     static RtlSdrApi api;
     return api;
+}
+
+int nearestTunerGain(void* dev, double gainDb) {
+    const int target = int(std::llround(gainDb * 10.0));
+    if (!dev || !rtlApi().get_tuner_gains) return target;
+    const int n = rtlApi().get_tuner_gains(dev, nullptr);
+    if (n <= 0) return target;
+    std::vector<int> gains(static_cast<size_t>(n), 0);
+    if (rtlApi().get_tuner_gains(dev, gains.data()) <= 0) return target;
+    int best = gains[0];
+    int bestDiff = std::abs(best - target);
+    for (int g : gains) {
+        const int d = std::abs(g - target);
+        if (d < bestDiff) {
+            best = g;
+            bestDiff = d;
+        }
+    }
+    return best;
 }
 } // namespace
 
@@ -152,7 +173,7 @@ bool RtlSdrSource::start(IqCallback cb) {
         if (rtlApi().set_agc_mode) rtlApi().set_agc_mode(dev_, 1);
     } else {
         rtlApi().set_tuner_gain_mode(dev_, 1);
-        rtlApi().set_tuner_gain(dev_, int(std::llround(cfg_.gainDb * 10.0)));
+        rtlApi().set_tuner_gain(dev_, nearestTunerGain(dev_, cfg_.gainDb));
         if (rtlApi().set_agc_mode) rtlApi().set_agc_mode(dev_, 0);
     }
     rtlApi().reset_buffer(dev_);
@@ -192,7 +213,7 @@ bool RtlSdrSource::setFrequency(double hz) {
 bool RtlSdrSource::setGain(double gainDb) {
     cfg_.gainDb = gainDb;
     if (dev_ && rtlApi().ok && !cfg_.agc) {
-        return rtlApi().set_tuner_gain(dev_, int(std::llround(gainDb * 10.0))) == 0;
+        return rtlApi().set_tuner_gain(dev_, nearestTunerGain(dev_, gainDb)) == 0;
     }
     return true;
 }

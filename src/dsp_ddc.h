@@ -38,7 +38,7 @@ private:
     };
 
     void rebuildChain();
-    static DecimStage makeFirStage(int factor, double cutoffNorm);
+    static DecimStage makeFirStage(int factor, double cutoffNorm, int forcedTaps = 0);
 
     double inRate_ = 48000.0;
     double shiftHz_ = 0.0;
@@ -49,9 +49,11 @@ private:
     uint64_t ncoSampleCounter_ = 0;
 
     std::vector<DecimStage> stages_;
+    DecimStage channelLpf_;
     std::vector<std::complex<float>> stageBufA_;
     std::vector<std::complex<float>> stageBufB_;
     std::vector<std::complex<float>> stageWork_;
+    std::vector<std::complex<float>> chanWork_;
 
     SpeexResamplerState_* resampler_ = nullptr;
 };

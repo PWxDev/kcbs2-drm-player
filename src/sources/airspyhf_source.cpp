@@ -143,7 +143,7 @@ bool AirspyHfSource::start(IqCallback cb) {
     airspyHfApi().set_freq(dev_, uint32_t(cfg_.centerHz));
     if (airspyHfApi().set_hf_agc) airspyHfApi().set_hf_agc(dev_, cfg_.hfAgc ? 1 : 0);
     if (airspyHfApi().set_hf_lna) airspyHfApi().set_hf_lna(dev_, cfg_.hfLna ? 1 : 0);
-    if (airspyHfApi().set_hf_att) airspyHfApi().set_hf_att(dev_, uint8_t(std::clamp(cfg_.attDb / 6, 0, 8)));
+    if (!cfg_.hfAgc && airspyHfApi().set_hf_att) airspyHfApi().set_hf_att(dev_, uint8_t(std::clamp(cfg_.attDb / 6, 0, 8)));
 
     cb_ = std::move(cb);
     running_.store(true, std::memory_order_relaxed);

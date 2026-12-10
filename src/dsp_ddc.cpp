@@ -23,10 +23,10 @@ DspDdc::~DspDdc() {
     }
 }
 
-DspDdc::DecimStage DspDdc::makeFirStage(int factor, double cutoffNorm) {
+DspDdc::DecimStage DspDdc::makeFirStage(int factor, double cutoffNorm, int forcedTaps) {
     DecimStage s;
     s.factor = factor;
-    int ntaps = std::clamp(factor * 8 + 1, 17, 129);
+    int ntaps = (forcedTaps > 0) ? forcedTaps : std::clamp(factor * 8 + 1, 17, 129);
     if ((ntaps & 1) == 0) ntaps += 1;
     s.taps.resize(size_t(ntaps));
     const int half = ntaps / 2;
@@ -56,7 +56,7 @@ void DspDdc::configure(double inputSampleRate, double shiftHz) {
     const bool rateChanged = std::abs(inputSampleRate - inRate_) > 0.5;
     inRate_ = inputSampleRate;
     setShiftHz(shiftHz);
-    if (rateChanged || !resampler_) {
+    if (rateChanged || channelLpf_.taps.empty()) {
         rebuildChain();
     }
 }
@@ -74,6 +74,8 @@ void DspDdc::reset() {
         std::fill(s.history.begin(), s.history.end(), std::complex<float>{0.0f, 0.0f});
         s.phase = 0;
     }
+    std::fill(channelLpf_.history.begin(), channelLpf_.history.end(), std::complex<float>{0.0f, 0.0f});
+    channelLpf_.phase = 0;
     if (resampler_) {
         speex_resampler_reset_mem(resampler_);
     }
@@ -81,6 +83,8 @@ void DspDdc::reset() {
 
 void DspDdc::rebuildChain() {
     stages_.clear();
+    // 129-tap +/-7.5 kHz DRM channel LPF at 48 kHz keeps +/-5 kHz DRM flat while rejecting adjacent AM carriers.
+    channelLpf_ = makeFirStage(1, 7500.0 / kTargetRate, 129);
     double cur = inRate_;
     // Cascade clean windowed-sinc FIR decimation stages until <= 192 kHz,
     // leaving plenty of guard bandwidth around the +/-5 kHz DRM signal.
@@ -183,23 +187,44 @@ void DspDdc::process(const std::complex<float>* in, size_t count, std::vector<st
 
     if (!resampler_) {
         out48.assign(curPtr, curPtr + curCount);
-        return;
+    } else {
+        const double ratio = kTargetRate / resampInRate_;
+        const size_t maxOut = size_t(std::ceil(double(curCount) * ratio)) + 32;
+        out48.resize(maxOut);
+
+        spx_uint32_t inFrames = spx_uint32_t(curCount);
+        spx_uint32_t outFrames = spx_uint32_t(maxOut);
+        speex_resampler_process_interleaved_float(
+            resampler_,
+            reinterpret_cast<const float*>(curPtr),
+            &inFrames,
+            reinterpret_cast<float*>(out48.data()),
+            &outFrames
+        );
+        out48.resize(size_t(outFrames));
     }
 
-    const double ratio = kTargetRate / resampInRate_;
-    const size_t maxOut = size_t(std::ceil(double(curCount) * ratio)) + 32;
-    out48.resize(maxOut);
-
-    spx_uint32_t inFrames = spx_uint32_t(curCount);
-    spx_uint32_t outFrames = spx_uint32_t(maxOut);
-    speex_resampler_process_interleaved_float(
-        resampler_,
-        reinterpret_cast<const float*>(curPtr),
-        &inFrames,
-        reinterpret_cast<float*>(out48.data()),
-        &outFrames
-    );
-    out48.resize(size_t(outFrames));
+    if (out48.empty() || channelLpf_.taps.empty()) return;
+    const size_t ntaps = channelLpf_.taps.size();
+    const size_t histLen = channelLpf_.history.size();
+    const size_t nOut = out48.size();
+    chanWork_.resize(histLen + nOut);
+    std::copy(channelLpf_.history.begin(), channelLpf_.history.end(), chanWork_.begin());
+    std::copy(out48.begin(), out48.end(), chanWork_.begin() + std::ptrdiff_t(histLen));
+    for (size_t i = 0; i < nOut; ++i) {
+        float accR = 0.0f;
+        float accI = 0.0f;
+        const size_t base = i + histLen - (ntaps - 1);
+        for (size_t k = 0; k < ntaps; ++k) {
+            const float w = channelLpf_.taps[k];
+            const auto& s = chanWork_[base + k];
+            accR += w * s.real();
+            accI += w * s.imag();
+        }
+        out48[i] = {accR, accI};
+    }
+    const size_t tailStart = chanWork_.size() - histLen;
+    std::copy(chanWork_.begin() + std::ptrdiff_t(tailStart), chanWork_.end(), channelLpf_.history.begin());
 }
 
 } // namespace player

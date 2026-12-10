@@ -67,7 +67,7 @@ struct AppUiState {
     int rtlDevIdx = 0;
     int rtlRateIdx = 0; // 1024k, 2048k, 2400k
     bool rtlAgc = false;
-    int rtlDirectMode = 2; // 0=Off, 1=I, 2=Q
+    int rtlDirectMode = 0; // 0=Off (V4/Upconv), 1=I, 2=Q (V3 HF)
 
     // USRP B210
     int uhdDevIdx = 0;
@@ -360,10 +360,18 @@ void startSelectedSource(AppUiState& ui) {
     }
 }
 
+bool isRtlBlogV4Label(const std::string& label) {
+    return label.find("V4") != std::string::npos || label.find("v4") != std::string::npos;
+}
+
 void refreshDevices(AppUiState& ui, int targetSource) {
     if (targetSource == -1 || targetSource == 1) {
         ui.rtlDevices = RtlSdrSource::listDevices();
         if (ui.rtlDevIdx >= int(ui.rtlDevices.size())) ui.rtlDevIdx = 0;
+        if (ui.rtlDevIdx >= 0 && ui.rtlDevIdx < int(ui.rtlDevices.size()) &&
+            isRtlBlogV4Label(ui.rtlDevices[size_t(ui.rtlDevIdx)])) {
+            ui.rtlDirectMode = 0;
+        }
     }
     if (targetSource == 2) {
         ui.uhdDevices = UhdSource::listDevices();
@@ -814,7 +822,12 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::SetNextItemWidth(64);
                 if (ImGui::Combo("Spd", &ui.fileSpeedIdx, spdNames, 4)) ui.ctrl.setPlaybackSpeed(kSpeeds[ui.fileSpeedIdx]);
             } else if (ui.sourceIdx == 1) {
-                drawDeviceCombo("Device##rtl", 240.0f, ui.rtlDevices, ui.rtlDevIdx, "(No RTL-SDR found)");
+                if (drawDeviceCombo("Device##rtl", 240.0f, ui.rtlDevices, ui.rtlDevIdx, "(No RTL-SDR found)")) {
+                    if (ui.rtlDevIdx >= 0 && ui.rtlDevIdx < int(ui.rtlDevices.size()) &&
+                        isRtlBlogV4Label(ui.rtlDevices[size_t(ui.rtlDevIdx)])) {
+                        ui.rtlDirectMode = 0;
+                    }
+                }
                 ImGui::SameLine();
                 if (ImGui::Button("Refresh##rtl")) refreshDevices(ui, 1);
                 ImGui::SameLine();
@@ -827,8 +840,8 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::SameLine();
                 ImGui::Checkbox("AGC", &ui.rtlAgc);
                 ImGui::SameLine();
-                const char* dsNames[] = {"Off", "I-Branch", "Q-Branch (HF)"};
-                ImGui::SetNextItemWidth(115);
+                const char* dsNames[] = {"Off (V4 / Upconv)", "I-Branch", "Q-Branch (V3 HF)"};
+                ImGui::SetNextItemWidth(145);
                 ImGui::Combo("Direct", &ui.rtlDirectMode, dsNames, 3);
             } else if (ui.sourceIdx == 2) {
                 if (drawDeviceCombo("Device##uhd", 205.0f, ui.uhdDevices, ui.uhdDevIdx, "(Click Refresh or type Args)")) {

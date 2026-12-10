@@ -5,6 +5,10 @@ All notable changes to `kcbs2-drm-player` are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **Shortwave DRM Channel Filtering & RTL-SDR Blog V4 Support**:
+  - Added a 129-tap ±7.5 kHz Blackman-Harris channel LPF at 48 kHz in [`src/dsp_ddc.cpp`](src/dsp_ddc.cpp) (plus fixed a 48 kHz passthrough state-reset bug in `DspDdc::configure`) to reject strong adjacent-channel AM broadcast carriers that previously overloaded Dream's AGC (verified on live `6.14 MHz` RTL-SDR Blog V4 IQ with `+40.9 dB` `+15 kHz` adjacent AM interference).
+  - Changed RTL-SDR default Direct Sampling mode to `Off (V4 / Upconv)` with automatic `Off` selection when a `Blog V4` device is chosen, and added `rtlsdr_get_tuner_gains` nearest-step snapping in [`src/sources/rtlsdr_source.cpp`](src/sources/rtlsdr_source.cpp).
+  - Guarded Airspy HF+ startup attenuation in [`src/sources/airspyhf_source.cpp`](src/sources/airspyhf_source.cpp) so manual `Att dB` is not applied when `HF AGC` is enabled.
 - **Windows Runtime DLL Bundling**: Windows release packages now include `librtlsdr` (with `libusb-1.0.dll`), `libairspyhf` (built from `airspy/airspyhf`), `libhackrf`, and `libsndfile` (with FLAC/Ogg/Vorbis/Opus transitive dependencies), add `librtlsdr-0.dll` / `libairspyhf-0.dll` / `libairspyhf-1.dll` / `libhackrf-0.dll` lookup candidates, and verify standalone `--list-backends` execution under a clean Windows `PATH`.
 - **Console Noise**: Silenced harmless Dream startup codec probe logs (`No usable FAAD2/FAAC/Opus library found`, `FDK-AAC library found`) from `stderr` unless compiled with `-DKCBS2_DREAM_VERBOSE_CODECS` (EVS and FDK-AAC decoders remain statically built-in).
 
