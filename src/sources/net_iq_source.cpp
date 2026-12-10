@@ -1,12 +1,22 @@
 #include "net_iq_source.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#include <cerrno>
 #include <netdb.h>
-#include <openssl/rand.h>
-#include <openssl/ssl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#endif
+
+#include <openssl/rand.h>
+#include <openssl/ssl.h>
 
 #include <algorithm>
 #include <chrono>
@@ -17,8 +27,66 @@
 
 namespace player {
 
+namespace {
+#ifdef _WIN32
+using SocketFd = SOCKET;
+constexpr SocketFd kInvalidSocket = INVALID_SOCKET;
+constexpr int kShutBoth = SD_BOTH;
+
+void ensureWinsockInit() {
+    struct WsaInit {
+        WsaInit() {
+            WSADATA wsa{};
+            WSAStartup(MAKEWORD(2, 2), &wsa);
+        }
+        ~WsaInit() { WSACleanup(); }
+    };
+    static WsaInit init;
+}
+
+void closeSocketFd(SocketFd fd) {
+    if (fd != INVALID_SOCKET) ::closesocket(fd);
+}
+
+bool wasTransientSocketError() {
+    const int e = WSAGetLastError();
+    return e == WSAETIMEDOUT || e == WSAEWOULDBLOCK || e == WSAEINTR;
+}
+
+void setSocketTimeoutMs(SocketFd fd, int optName, int ms) {
+    DWORD tv = DWORD(ms);
+    setsockopt(fd, SOL_SOCKET, optName, reinterpret_cast<const char*>(&tv), sizeof(tv));
+}
+#else
+using SocketFd = int;
+constexpr SocketFd kInvalidSocket = -1;
+constexpr int kShutBoth = SHUT_RDWR;
+
+void ensureWinsockInit() {}
+
+void closeSocketFd(SocketFd fd) {
+    if (fd >= 0) ::close(fd);
+}
+
+bool wasTransientSocketError() {
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
+}
+
+void setSocketTimeoutMs(SocketFd fd, int optName, int ms) {
+    timeval tv{ms / 1000, (ms % 1000) * 1000};
+    setsockopt(fd, SOL_SOCKET, optName, &tv, sizeof(tv));
+}
+#endif
+
+#ifdef MSG_NOSIGNAL
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
+} // namespace
+
 struct NetIqSource::SocketConn {
-    int fd = -1;
+    SocketFd fd = kInvalidSocket;
     SSL_CTX* sslCtx = nullptr;
     SSL* ssl = nullptr;
     bool tls = false;
@@ -33,16 +101,16 @@ struct NetIqSource::SocketConn {
             SSL_CTX_free(sslCtx);
             sslCtx = nullptr;
         }
-        if (fd >= 0) {
-            ::shutdown(fd, SHUT_RDWR);
-            ::close(fd);
-            fd = -1;
+        if (fd != kInvalidSocket) {
+            ::shutdown(fd, kShutBoth);
+            closeSocketFd(fd);
+            fd = kInvalidSocket;
         }
     }
 
     int readBytes(void* buf, size_t len) {
         if (tls && ssl) return SSL_read(ssl, buf, int(len));
-        if (fd >= 0) return int(::recv(fd, buf, len, 0));
+        if (fd != kInvalidSocket) return int(::recv(fd, static_cast<char*>(buf), int(len), 0));
         return -1;
     }
 
@@ -56,7 +124,7 @@ struct NetIqSource::SocketConn {
             } else if (r == 0) {
                 return false;
             } else {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
+                if (wasTransientSocketError()) continue;
                 return false;
             }
         }
@@ -68,7 +136,7 @@ struct NetIqSource::SocketConn {
         size_t sent = 0;
         while (sent < len) {
             const int w = (tls && ssl) ? SSL_write(ssl, p + sent, int(len - sent))
-                                       : int(::send(fd, p + sent, len - sent, MSG_NOSIGNAL));
+                                       : int(::send(fd, reinterpret_cast<const char*>(p + sent), int(len - sent), kSendFlags));
             if (w <= 0) return false;
             sent += size_t(w);
         }
@@ -95,30 +163,33 @@ std::string base64Encode(const uint8_t* data, size_t len) {
     return out;
 }
 
-int connectTcp(const std::string& host, int port, int timeoutSec = 5) {
+SocketFd connectTcp(const std::string& host, int port, int timeoutSec = 5) {
+    ensureWinsockInit();
     struct addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     struct addrinfo* res = nullptr;
     const std::string portStr = std::to_string(port);
     if (getaddrinfo(host.c_str(), portStr.c_str(), &hints, &res) != 0 || !res) {
-        return -1;
+        return kInvalidSocket;
     }
 
-    int fd = -1;
+    SocketFd fd = kInvalidSocket;
     for (auto* p = res; p; p = p->ai_next) {
         fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (fd < 0) continue;
-        timeval tv{timeoutSec, 0};
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        if (::connect(fd, p->ai_addr, p->ai_addrlen) == 0) {
-            timeval rtv{1, 0};
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof(rtv));
+        if (fd == kInvalidSocket) continue;
+#ifdef __APPLE__
+        int one = 1;
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+        setSocketTimeoutMs(fd, SO_RCVTIMEO, timeoutSec * 1000);
+        setSocketTimeoutMs(fd, SO_SNDTIMEO, timeoutSec * 1000);
+        if (::connect(fd, p->ai_addr, int(p->ai_addrlen)) == 0) {
+            setSocketTimeoutMs(fd, SO_RCVTIMEO, 1000);
             break;
         }
-        ::close(fd);
-        fd = -1;
+        closeSocketFd(fd);
+        fd = kInvalidSocket;
     }
     freeaddrinfo(res);
     return fd;
@@ -171,8 +242,8 @@ void NetIqSource::stop() {
     stopRequested_.store(true, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(txMtx_);
-        if (activeConn_ && activeConn_->fd >= 0) {
-            ::shutdown(activeConn_->fd, SHUT_RDWR);
+        if (activeConn_ && activeConn_->fd != kInvalidSocket) {
+            ::shutdown(activeConn_->fd, kShutBoth);
         }
     }
     if (worker_.joinable()) {
@@ -262,7 +333,7 @@ bool NetIqSource::setGain(double gainDb) {
 void NetIqSource::runLoop() {
     SocketConn conn;
     conn.fd = connectTcp(cfg_.host, cfg_.port);
-    if (conn.fd < 0) {
+    if (conn.fd == kInvalidSocket) {
         setStatus("TCP connect failed: " + cfg_.host + ":" + std::to_string(cfg_.port));
         running_.store(false, std::memory_order_relaxed);
         return;
@@ -278,7 +349,7 @@ void NetIqSource::runLoop() {
         }
         conn.ssl = SSL_new(conn.sslCtx);
         SSL_set_tlsext_host_name(conn.ssl, cfg_.host.c_str());
-        SSL_set_fd(conn.ssl, conn.fd);
+        SSL_set_fd(conn.ssl, static_cast<int>(conn.fd));
         if (SSL_connect(conn.ssl) != 1) {
             conn.closeConn();
             setStatus("TLS handshake failed for " + cfg_.host);
@@ -339,7 +410,7 @@ void NetIqSource::runRtlTcp(SocketConn& conn) {
             if (cb_ && n > 0) cb_(iq.data(), n, sr);
         } else if (r == 0) {
             break;
-        } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        } else if (!wasTransientSocketError()) {
             break;
         }
     }
@@ -380,7 +451,7 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
     while (hdrBuf.size() < 8192 && !stopRequested_.load(std::memory_order_relaxed)) {
         const int r = conn.readBytes(&ch, 1);
         if (r <= 0) {
-            if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
+            if (r < 0 && wasTransientSocketError()) continue;
             setStatus("WebSocket upgrade read failed");
             return;
         }

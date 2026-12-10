@@ -1,6 +1,5 @@
 #include "file_source.h"
-
-#include <dlfcn.h>
+#include "platform_dynlib.h"
 
 #include <algorithm>
 #include <chrono>
@@ -25,7 +24,7 @@ struct SfInfo {
 };
 
 struct SndfileApi {
-    void* handle = nullptr;
+    DynLibHandle handle = nullptr;
     void* (*open)(const char* path, int mode, SfInfo* sfinfo) = nullptr;
     int (*close)(void* sndfile) = nullptr;
     int64_t (*readf_float)(void* sndfile, float* ptr, int64_t frames) = nullptr;
@@ -34,14 +33,22 @@ struct SndfileApi {
     bool ok = false;
 
     SndfileApi() {
-        handle = dlopen("libsndfile.so.1", RTLD_LAZY | RTLD_LOCAL);
-        if (!handle) handle = dlopen("libsndfile.so", RTLD_LAZY | RTLD_LOCAL);
+        handle = dynlibOpen({
+#ifdef _WIN32
+            "libsndfile-1.dll", "sndfile.dll"
+#elif defined(__APPLE__)
+            "libsndfile.1.dylib", "libsndfile.dylib",
+            "/opt/homebrew/lib/libsndfile.1.dylib", "/usr/local/lib/libsndfile.1.dylib"
+#else
+            "libsndfile.so.1", "libsndfile.so"
+#endif
+        });
         if (!handle) return;
-        open = reinterpret_cast<decltype(open)>(dlsym(handle, "sf_open"));
-        close = reinterpret_cast<decltype(close)>(dlsym(handle, "sf_close"));
-        readf_float = reinterpret_cast<decltype(readf_float)>(dlsym(handle, "sf_readf_float"));
-        seek = reinterpret_cast<decltype(seek)>(dlsym(handle, "sf_seek"));
-        strerror = reinterpret_cast<decltype(strerror)>(dlsym(handle, "sf_strerror"));
+        dynlibSym(handle, "sf_open", open);
+        dynlibSym(handle, "sf_close", close);
+        dynlibSym(handle, "sf_readf_float", readf_float);
+        dynlibSym(handle, "sf_seek", seek);
+        dynlibSym(handle, "sf_strerror", strerror);
         ok = open && close && readf_float && seek;
     }
 };
@@ -72,8 +79,12 @@ std::string expandUserPath(const std::string& raw) {
     if (s.rfind("file://", 0) == 0) {
         s = s.substr(7);
     }
-    if (!s.empty() && s[0] == '~' && (s.size() == 1 || s[1] == '/')) {
-        if (const char* home = std::getenv("HOME")) {
+    if (!s.empty() && s[0] == '~' && (s.size() == 1 || s[1] == '/' || s[1] == '\\')) {
+        const char* home = std::getenv("HOME");
+#ifdef _WIN32
+        if (!home || home[0] == '\0') home = std::getenv("USERPROFILE");
+#endif
+        if (home && home[0] != '\0') {
             s = std::string(home) + s.substr(1);
         }
     }

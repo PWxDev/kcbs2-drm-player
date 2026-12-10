@@ -1,8 +1,10 @@
 #include "audio_out.h"
 
-#include <fcntl.h>
 #include <portaudio.h>
+#ifdef __linux__
+#include <fcntl.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +17,7 @@ constexpr int kAudioRate = 48000;
 constexpr size_t kRingCapacityFrames = 48000 * 2; // 2 seconds max stereo buffer
 
 struct ScopedStderrSilence {
+#ifdef __linux__
     int savedFd = -1;
     ScopedStderrSilence() {
         const int devNull = ::open("/dev/null", O_WRONLY);
@@ -32,6 +35,7 @@ struct ScopedStderrSilence {
             ::close(savedFd);
         }
     }
+#endif
 };
 } // namespace
 

@@ -42,24 +42,40 @@ All hardware and audio-container libraries are loaded cleanly at runtime via `dl
 
 ---
 
-## Build Requirements (Linux)
+## Build Requirements & CI Artifacts
+
+Prebuilt binaries for **Linux (`x86_64`)**, **macOS (`arm64`)**, and **Windows (`x86_64` MSYS2 UCRT64)** are built automatically via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every push to `main` and attached to tagged releases (`v*`).
+
+### Linux (Ubuntu / Debian)
 
 ```bash
-# Example Ubuntu/Debian dependencies
 sudo apt install build-essential cmake pkg-config \
   libfftw3-dev portaudio19-dev libglfw3-dev libssl-dev zlib1g-dev \
   libgl1-mesa-dev fonts-noto-cjk
-```
 
-Optional runtime SDR/container libraries loaded automatically via `dlopen` if installed:
-`libsndfile1`, `librtlsdr0`, `libuhd4.9.0` (or `libuhd`), `libairspyhf1`, `libhackrf0`.
-
-### Build
-
-```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j$(nproc)
 ```
+
+### macOS (Homebrew)
+
+```bash
+brew install cmake pkg-config fftw portaudio glfw openssl@3
+export PKG_CONFIG_PATH="$(brew --prefix)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+cmake --build build -j$(sysctl -n hw.ncpu)
+```
+
+### Windows (MSYS2 UCRT64)
+
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,pkgconf,fftw,portaudio,glfw,openssl,zlib}
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+```
+
+Optional runtime SDR/container shared libraries loaded dynamically at startup (`dlopen` on Linux/macOS, `LoadLibraryA` on Windows):
+`libsndfile`, `librtlsdr`, `libuhd`, `libairspyhf`, `libhackrf`.
 
 ---
 

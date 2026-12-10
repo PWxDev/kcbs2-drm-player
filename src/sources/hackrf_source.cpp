@@ -1,6 +1,5 @@
 #include "hackrf_source.h"
-
-#include <dlfcn.h>
+#include "platform_dynlib.h"
 
 #include <algorithm>
 #include <vector>
@@ -18,7 +17,7 @@ struct HackRfDeviceList {
 };
 
 struct HackRfApi {
-    void* handle = nullptr;
+    DynLibHandle handle = nullptr;
     int (*init)(void) = nullptr;
     int (*exit)(void) = nullptr;
     HackRfDeviceList* (*device_list)(void) = nullptr;
@@ -37,24 +36,32 @@ struct HackRfApi {
     bool ok = false;
 
     HackRfApi() {
-        handle = dlopen("libhackrf.so.0", RTLD_LAZY | RTLD_LOCAL);
-        if (!handle) handle = dlopen("libhackrf.so", RTLD_LAZY | RTLD_LOCAL);
+        handle = dynlibOpen({
+#ifdef _WIN32
+            "hackrf.dll", "libhackrf.dll"
+#elif defined(__APPLE__)
+            "libhackrf.0.dylib", "libhackrf.dylib",
+            "/opt/homebrew/lib/libhackrf.dylib", "/usr/local/lib/libhackrf.dylib"
+#else
+            "libhackrf.so.0", "libhackrf.so"
+#endif
+        });
         if (!handle) return;
-        init = reinterpret_cast<decltype(init)>(dlsym(handle, "hackrf_init"));
-        exit = reinterpret_cast<decltype(exit)>(dlsym(handle, "hackrf_exit"));
-        device_list = reinterpret_cast<decltype(device_list)>(dlsym(handle, "hackrf_device_list"));
-        device_list_free = reinterpret_cast<decltype(device_list_free)>(dlsym(handle, "hackrf_device_list_free"));
-        open = reinterpret_cast<decltype(open)>(dlsym(handle, "hackrf_open"));
-        open_by_serial = reinterpret_cast<decltype(open_by_serial)>(dlsym(handle, "hackrf_open_by_serial"));
-        close = reinterpret_cast<decltype(close)>(dlsym(handle, "hackrf_close"));
-        set_sample_rate = reinterpret_cast<decltype(set_sample_rate)>(dlsym(handle, "hackrf_set_sample_rate"));
-        set_baseband_filter_bandwidth = reinterpret_cast<decltype(set_baseband_filter_bandwidth)>(dlsym(handle, "hackrf_set_baseband_filter_bandwidth"));
-        set_freq = reinterpret_cast<decltype(set_freq)>(dlsym(handle, "hackrf_set_freq"));
-        set_lna_gain = reinterpret_cast<decltype(set_lna_gain)>(dlsym(handle, "hackrf_set_lna_gain"));
-        set_vga_gain = reinterpret_cast<decltype(set_vga_gain)>(dlsym(handle, "hackrf_set_vga_gain"));
-        set_amp_enable = reinterpret_cast<decltype(set_amp_enable)>(dlsym(handle, "hackrf_set_amp_enable"));
-        start_rx = reinterpret_cast<decltype(start_rx)>(dlsym(handle, "hackrf_start_rx"));
-        stop_rx = reinterpret_cast<decltype(stop_rx)>(dlsym(handle, "hackrf_stop_rx"));
+        dynlibSym(handle, "hackrf_init", init);
+        dynlibSym(handle, "hackrf_exit", exit);
+        dynlibSym(handle, "hackrf_device_list", device_list);
+        dynlibSym(handle, "hackrf_device_list_free", device_list_free);
+        dynlibSym(handle, "hackrf_open", open);
+        dynlibSym(handle, "hackrf_open_by_serial", open_by_serial);
+        dynlibSym(handle, "hackrf_close", close);
+        dynlibSym(handle, "hackrf_set_sample_rate", set_sample_rate);
+        dynlibSym(handle, "hackrf_set_baseband_filter_bandwidth", set_baseband_filter_bandwidth);
+        dynlibSym(handle, "hackrf_set_freq", set_freq);
+        dynlibSym(handle, "hackrf_set_lna_gain", set_lna_gain);
+        dynlibSym(handle, "hackrf_set_vga_gain", set_vga_gain);
+        dynlibSym(handle, "hackrf_set_amp_enable", set_amp_enable);
+        dynlibSym(handle, "hackrf_start_rx", start_rx);
+        dynlibSym(handle, "hackrf_stop_rx", stop_rx);
         ok = init && open && close && set_sample_rate && set_freq && start_rx && stop_rx;
         if (ok) init();
     }

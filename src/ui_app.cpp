@@ -10,6 +10,13 @@
 #include "imgui_impl_opengl3.h"
 
 #include <GLFW/glfw3.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <commdlg.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -25,7 +32,9 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 #include <vector>
 
 namespace player {
@@ -394,6 +403,7 @@ bool drawDeviceCombo(const char* label, float widthPx, const std::vector<std::st
     return changed;
 }
 
+#ifndef _WIN32
 bool hasExecutableInPath(const char* cmd) {
     const char* pathEnv = std::getenv("PATH");
     if (!pathEnv || !cmd) return false;
@@ -416,6 +426,7 @@ std::string shellSingleQuote(const std::string& s) {
     out.push_back('\'');
     return out;
 }
+#endif
 
 bool isIqExtension(const std::filesystem::path& p) {
     std::string ext = p.extension().string();
@@ -470,8 +481,12 @@ std::string normalizeUiPath(const std::string& raw) {
     while (e > b && std::isspace(static_cast<unsigned char>(raw[e - 1]))) --e;
     std::string s = raw.substr(b, e - b);
     if (s.rfind("file://", 0) == 0) s = s.substr(7);
-    if (!s.empty() && s[0] == '~' && (s.size() == 1 || s[1] == '/')) {
-        if (const char* home = std::getenv("HOME")) {
+    if (!s.empty() && s[0] == '~' && (s.size() == 1 || s[1] == '/' || s[1] == '\\')) {
+        const char* home = std::getenv("HOME");
+#ifdef _WIN32
+        if (!home || home[0] == '\0') home = std::getenv("USERPROFILE");
+#endif
+        if (home && home[0] != '\0') {
             s = std::string(home) + s.substr(1);
         }
     }
@@ -488,7 +503,10 @@ std::string resolveInitialDir(const char* filePath) {
         if (fp.has_parent_path() && fs::is_directory(fp.parent_path(), ec)) return fp.parent_path().string();
     }
     const char* home = std::getenv("HOME");
-    return home ? std::string(home) : ".";
+#ifdef _WIN32
+    if (!home || home[0] == '\0') home = std::getenv("USERPROFILE");
+#endif
+    return (home && home[0] != '\0') ? std::string(home) : ".";
 }
 
 void openBuiltinBrowser(AppUiState& ui) {
@@ -504,6 +522,31 @@ void launchNativeFilePicker(AppUiState& ui) {
 
     ui.pickerBusy.store(true, std::memory_order_relaxed);
     ui.pickerThread = std::thread([&ui, initDir]() {
+        std::string selected;
+#ifdef _WIN32
+        char fileBuf[1024]{};
+        OPENFILENAMEA ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.lpstrFilter = "IQ Files (*.cf32;*.flac;*.wav;*.cs16;*.cu8)\0*.cf32;*.flac;*.wav;*.cs16;*.cu8;*.iq;*.raw\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFile = fileBuf;
+        ofn.nMaxFile = sizeof(fileBuf);
+        ofn.lpstrInitialDir = initDir.c_str();
+        ofn.lpstrTitle = "Select IQ File";
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameA(&ofn)) {
+            selected = fileBuf;
+        }
+#elif defined(__APPLE__)
+        std::string cmd = "osascript -e 'POSIX path of (choose file with prompt \"Select IQ File\")' 2>/dev/null";
+        FILE* pipe = ::popen(cmd.c_str(), "r");
+        if (pipe) {
+            char buf[1024];
+            while (std::fgets(buf, sizeof(buf), pipe) != nullptr) selected += buf;
+            const int status = ::pclose(pipe);
+            while (!selected.empty() && (selected.back() == '\n' || selected.back() == '\r')) selected.pop_back();
+            if (status != 0) selected.clear();
+        }
+#else
         std::string cmd;
         if (hasExecutableInPath("zenity")) {
             const std::string dirArg = initDir + "/";
@@ -526,7 +569,6 @@ void launchNativeFilePicker(AppUiState& ui) {
             return;
         }
 
-        std::string selected;
         FILE* pipe = ::popen(cmd.c_str(), "r");
         if (pipe) {
             char buf[1024];
@@ -539,6 +581,7 @@ void launchNativeFilePicker(AppUiState& ui) {
             }
             if (status != 0) selected.clear();
         }
+#endif
 
         {
             std::lock_guard<std::mutex> lk(ui.pickerMtx);
@@ -561,6 +604,9 @@ int runGuiApp(const std::string& initialIqFile) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#ifdef __APPLE__
+    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#endif
 
     GLFWwindow* window = glfwCreateWindow(1440, 920, "KCBS2 DRM Player (Real-time 4-Role EVS + Text)", nullptr, nullptr);
     if (!window) {
@@ -579,9 +625,17 @@ int runGuiApp(const std::string& initialIqFile) {
     io.IniFilename = nullptr;
     io.Fonts->AddFontDefault();
     const char* cjkCandidates[] = {
+#ifdef _WIN32
+        "C:/Windows/Fonts/malgun.ttf",
+        "C:/Windows/Fonts/gulim.ttc",
+#elif defined(__APPLE__)
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        "/Library/Fonts/AppleGothic.ttf",
+#else
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+#endif
     };
     AppUiState ui;
     glfwSetWindowUserPointer(window, &ui);

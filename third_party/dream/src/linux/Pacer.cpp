@@ -1,6 +1,48 @@
 
 #include "../util/Pacer.h"
 
+#ifdef _WIN32
+#include <chrono>
+#include <thread>
+
+namespace {
+inline uint64_t nowNs() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()
+        ).count()
+    );
+}
+} // namespace
+
+CPacer::CPacer(uint64_t ns)
+    : hTimer(nullptr)
+{
+    interval = ns;
+    timekeeper = nowNs() + interval;
+}
+
+CPacer::~CPacer() {}
+
+void CPacer::wait()
+{
+    uint64_t delay_ns = nstogo();
+    if (delay_ns > 20000000ULL) {
+        std::this_thread::sleep_for(std::chrono::nanoseconds(delay_ns));
+    }
+    timekeeper += interval;
+}
+
+uint64_t CPacer::nstogo()
+{
+    uint64_t now_ns = nowNs();
+    if (timekeeper <= now_ns)
+        return 0;
+    return timekeeper - now_ns;
+}
+
+#else
+
 #include <sys/time.h>
 #include <csignal>
 #include <unistd.h>
@@ -58,3 +100,4 @@ uint64_t CPacer::nstogo()
         return 0;
     return timekeeper - now_ns;
 }
+#endif

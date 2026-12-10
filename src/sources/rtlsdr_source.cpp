@@ -1,6 +1,5 @@
 #include "rtlsdr_source.h"
-
-#include <dlfcn.h>
+#include "platform_dynlib.h"
 
 #include <cmath>
 #include <vector>
@@ -9,7 +8,7 @@ namespace player {
 
 namespace {
 struct RtlSdrApi {
-    void* handle = nullptr;
+    DynLibHandle handle = nullptr;
     uint32_t (*get_device_count)(void) = nullptr;
     const char* (*get_device_name)(uint32_t) = nullptr;
     int (*get_device_usb_strings)(uint32_t, char*, char*, char*) = nullptr;
@@ -27,23 +26,31 @@ struct RtlSdrApi {
     bool ok = false;
 
     RtlSdrApi() {
-        handle = dlopen("librtlsdr.so.0", RTLD_LAZY | RTLD_LOCAL);
-        if (!handle) handle = dlopen("librtlsdr.so", RTLD_LAZY | RTLD_LOCAL);
+        handle = dynlibOpen({
+#ifdef _WIN32
+            "rtlsdr.dll", "librtlsdr.dll"
+#elif defined(__APPLE__)
+            "librtlsdr.0.dylib", "librtlsdr.dylib",
+            "/opt/homebrew/lib/librtlsdr.0.dylib", "/usr/local/lib/librtlsdr.0.dylib"
+#else
+            "librtlsdr.so.0", "librtlsdr.so"
+#endif
+        });
         if (!handle) return;
-        get_device_count = reinterpret_cast<decltype(get_device_count)>(dlsym(handle, "rtlsdr_get_device_count"));
-        get_device_name = reinterpret_cast<decltype(get_device_name)>(dlsym(handle, "rtlsdr_get_device_name"));
-        get_device_usb_strings = reinterpret_cast<decltype(get_device_usb_strings)>(dlsym(handle, "rtlsdr_get_device_usb_strings"));
-        open = reinterpret_cast<decltype(open)>(dlsym(handle, "rtlsdr_open"));
-        close = reinterpret_cast<decltype(close)>(dlsym(handle, "rtlsdr_close"));
-        set_center_freq = reinterpret_cast<decltype(set_center_freq)>(dlsym(handle, "rtlsdr_set_center_freq"));
-        set_sample_rate = reinterpret_cast<decltype(set_sample_rate)>(dlsym(handle, "rtlsdr_set_sample_rate"));
-        set_tuner_gain_mode = reinterpret_cast<decltype(set_tuner_gain_mode)>(dlsym(handle, "rtlsdr_set_tuner_gain_mode"));
-        set_tuner_gain = reinterpret_cast<decltype(set_tuner_gain)>(dlsym(handle, "rtlsdr_set_tuner_gain"));
-        set_agc_mode = reinterpret_cast<decltype(set_agc_mode)>(dlsym(handle, "rtlsdr_set_agc_mode"));
-        set_direct_sampling = reinterpret_cast<decltype(set_direct_sampling)>(dlsym(handle, "rtlsdr_set_direct_sampling"));
-        reset_buffer = reinterpret_cast<decltype(reset_buffer)>(dlsym(handle, "rtlsdr_reset_buffer"));
-        read_async = reinterpret_cast<decltype(read_async)>(dlsym(handle, "rtlsdr_read_async"));
-        cancel_async = reinterpret_cast<decltype(cancel_async)>(dlsym(handle, "rtlsdr_cancel_async"));
+        dynlibSym(handle, "rtlsdr_get_device_count", get_device_count);
+        dynlibSym(handle, "rtlsdr_get_device_name", get_device_name);
+        dynlibSym(handle, "rtlsdr_get_device_usb_strings", get_device_usb_strings);
+        dynlibSym(handle, "rtlsdr_open", open);
+        dynlibSym(handle, "rtlsdr_close", close);
+        dynlibSym(handle, "rtlsdr_set_center_freq", set_center_freq);
+        dynlibSym(handle, "rtlsdr_set_sample_rate", set_sample_rate);
+        dynlibSym(handle, "rtlsdr_set_tuner_gain_mode", set_tuner_gain_mode);
+        dynlibSym(handle, "rtlsdr_set_tuner_gain", set_tuner_gain);
+        dynlibSym(handle, "rtlsdr_set_agc_mode", set_agc_mode);
+        dynlibSym(handle, "rtlsdr_set_direct_sampling", set_direct_sampling);
+        dynlibSym(handle, "rtlsdr_reset_buffer", reset_buffer);
+        dynlibSym(handle, "rtlsdr_read_async", read_async);
+        dynlibSym(handle, "rtlsdr_cancel_async", cancel_async);
         ok = get_device_count && get_device_name && open && close && set_center_freq &&
              set_sample_rate && set_tuner_gain_mode && set_tuner_gain &&
              reset_buffer && read_async && cancel_async;

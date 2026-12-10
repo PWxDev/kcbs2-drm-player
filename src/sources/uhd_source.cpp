@@ -1,6 +1,5 @@
 #include "uhd_source.h"
-
-#include <dlfcn.h>
+#include "platform_dynlib.h"
 
 #include <algorithm>
 #include <vector>
@@ -49,7 +48,7 @@ struct UhdStreamCmd {
 };
 
 struct UhdApi {
-    void* handle = nullptr;
+    DynLibHandle handle = nullptr;
     int (*usrp_find)(const char*, void**) = nullptr;
     int (*string_vector_make)(void**) = nullptr;
     int (*string_vector_free)(void**) = nullptr;
@@ -75,31 +74,38 @@ struct UhdApi {
     bool ok = false;
 
     UhdApi() {
-        handle = dlopen("libuhd.so.4.9.0", RTLD_LAZY | RTLD_LOCAL);
-        if (!handle) handle = dlopen("libuhd.so", RTLD_LAZY | RTLD_LOCAL);
+        handle = dynlibOpen({
+#ifdef _WIN32
+            "uhd.dll", "libuhd.dll"
+#elif defined(__APPLE__)
+            "libuhd.dylib", "/opt/homebrew/lib/libuhd.dylib", "/usr/local/lib/libuhd.dylib"
+#else
+            "libuhd.so.4.9.0", "libuhd.so"
+#endif
+        });
         if (!handle) return;
-        usrp_find = reinterpret_cast<decltype(usrp_find)>(dlsym(handle, "uhd_usrp_find"));
-        string_vector_make = reinterpret_cast<decltype(string_vector_make)>(dlsym(handle, "uhd_string_vector_make"));
-        string_vector_free = reinterpret_cast<decltype(string_vector_free)>(dlsym(handle, "uhd_string_vector_free"));
-        string_vector_size = reinterpret_cast<decltype(string_vector_size)>(dlsym(handle, "uhd_string_vector_size"));
-        string_vector_at = reinterpret_cast<decltype(string_vector_at)>(dlsym(handle, "uhd_string_vector_at"));
-        usrp_make = reinterpret_cast<decltype(usrp_make)>(dlsym(handle, "uhd_usrp_make"));
-        usrp_free = reinterpret_cast<decltype(usrp_free)>(dlsym(handle, "uhd_usrp_free"));
-        usrp_set_clock_source = reinterpret_cast<decltype(usrp_set_clock_source)>(dlsym(handle, "uhd_usrp_set_clock_source"));
-        usrp_set_rx_antenna = reinterpret_cast<decltype(usrp_set_rx_antenna)>(dlsym(handle, "uhd_usrp_set_rx_antenna"));
-        usrp_set_rx_rate = reinterpret_cast<decltype(usrp_set_rx_rate)>(dlsym(handle, "uhd_usrp_set_rx_rate"));
-        usrp_get_rx_rate = reinterpret_cast<decltype(usrp_get_rx_rate)>(dlsym(handle, "uhd_usrp_get_rx_rate"));
-        usrp_set_rx_freq = reinterpret_cast<decltype(usrp_set_rx_freq)>(dlsym(handle, "uhd_usrp_set_rx_freq"));
-        usrp_set_rx_gain = reinterpret_cast<decltype(usrp_set_rx_gain)>(dlsym(handle, "uhd_usrp_set_rx_gain"));
-        usrp_get_rx_stream = reinterpret_cast<decltype(usrp_get_rx_stream)>(dlsym(handle, "uhd_usrp_get_rx_stream"));
-        rx_streamer_make = reinterpret_cast<decltype(rx_streamer_make)>(dlsym(handle, "uhd_rx_streamer_make"));
-        rx_streamer_free = reinterpret_cast<decltype(rx_streamer_free)>(dlsym(handle, "uhd_rx_streamer_free"));
-        rx_streamer_max_num_samps = reinterpret_cast<decltype(rx_streamer_max_num_samps)>(dlsym(handle, "uhd_rx_streamer_max_num_samps"));
-        rx_streamer_issue_stream_cmd = reinterpret_cast<decltype(rx_streamer_issue_stream_cmd)>(dlsym(handle, "uhd_rx_streamer_issue_stream_cmd"));
-        rx_streamer_recv = reinterpret_cast<decltype(rx_streamer_recv)>(dlsym(handle, "uhd_rx_streamer_recv"));
-        rx_metadata_make = reinterpret_cast<decltype(rx_metadata_make)>(dlsym(handle, "uhd_rx_metadata_make"));
-        rx_metadata_free = reinterpret_cast<decltype(rx_metadata_free)>(dlsym(handle, "uhd_rx_metadata_free"));
-        rx_metadata_error_code = reinterpret_cast<decltype(rx_metadata_error_code)>(dlsym(handle, "uhd_rx_metadata_error_code"));
+        dynlibSym(handle, "uhd_usrp_find", usrp_find);
+        dynlibSym(handle, "uhd_string_vector_make", string_vector_make);
+        dynlibSym(handle, "uhd_string_vector_free", string_vector_free);
+        dynlibSym(handle, "uhd_string_vector_size", string_vector_size);
+        dynlibSym(handle, "uhd_string_vector_at", string_vector_at);
+        dynlibSym(handle, "uhd_usrp_make", usrp_make);
+        dynlibSym(handle, "uhd_usrp_free", usrp_free);
+        dynlibSym(handle, "uhd_usrp_set_clock_source", usrp_set_clock_source);
+        dynlibSym(handle, "uhd_usrp_set_rx_antenna", usrp_set_rx_antenna);
+        dynlibSym(handle, "uhd_usrp_set_rx_rate", usrp_set_rx_rate);
+        dynlibSym(handle, "uhd_usrp_get_rx_rate", usrp_get_rx_rate);
+        dynlibSym(handle, "uhd_usrp_set_rx_freq", usrp_set_rx_freq);
+        dynlibSym(handle, "uhd_usrp_set_rx_gain", usrp_set_rx_gain);
+        dynlibSym(handle, "uhd_usrp_get_rx_stream", usrp_get_rx_stream);
+        dynlibSym(handle, "uhd_rx_streamer_make", rx_streamer_make);
+        dynlibSym(handle, "uhd_rx_streamer_free", rx_streamer_free);
+        dynlibSym(handle, "uhd_rx_streamer_max_num_samps", rx_streamer_max_num_samps);
+        dynlibSym(handle, "uhd_rx_streamer_issue_stream_cmd", rx_streamer_issue_stream_cmd);
+        dynlibSym(handle, "uhd_rx_streamer_recv", rx_streamer_recv);
+        dynlibSym(handle, "uhd_rx_metadata_make", rx_metadata_make);
+        dynlibSym(handle, "uhd_rx_metadata_free", rx_metadata_free);
+        dynlibSym(handle, "uhd_rx_metadata_error_code", rx_metadata_error_code);
         ok = usrp_make && usrp_free && usrp_set_rx_rate && usrp_set_rx_freq && usrp_set_rx_gain &&
              usrp_get_rx_stream && rx_streamer_make && rx_streamer_free && rx_streamer_max_num_samps &&
              rx_streamer_issue_stream_cmd && rx_streamer_recv && rx_metadata_make && rx_metadata_free;

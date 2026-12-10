@@ -1,6 +1,5 @@
 #include "airspyhf_source.h"
-
-#include <dlfcn.h>
+#include "platform_dynlib.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +9,7 @@ namespace player {
 
 namespace {
 struct AirspyHfApi {
-    void* handle = nullptr;
+    DynLibHandle handle = nullptr;
     int (*list_devices)(uint64_t*, int) = nullptr;
     int (*open)(void**) = nullptr;
     int (*open_sn)(void**, uint64_t) = nullptr;
@@ -26,22 +25,29 @@ struct AirspyHfApi {
     bool ok = false;
 
     AirspyHfApi() {
-        handle = dlopen("libairspyhf.so.1", RTLD_LAZY | RTLD_LOCAL);
-        if (!handle) handle = dlopen("libairspyhf.so.0", RTLD_LAZY | RTLD_LOCAL);
-        if (!handle) handle = dlopen("libairspyhf.so", RTLD_LAZY | RTLD_LOCAL);
+        handle = dynlibOpen({
+#ifdef _WIN32
+            "airspyhf.dll", "libairspyhf.dll"
+#elif defined(__APPLE__)
+            "libairspyhf.1.dylib", "libairspyhf.0.dylib", "libairspyhf.dylib",
+            "/opt/homebrew/lib/libairspyhf.dylib", "/usr/local/lib/libairspyhf.dylib"
+#else
+            "libairspyhf.so.1", "libairspyhf.so.0", "libairspyhf.so"
+#endif
+        });
         if (!handle) return;
-        list_devices = reinterpret_cast<decltype(list_devices)>(dlsym(handle, "airspyhf_list_devices"));
-        open = reinterpret_cast<decltype(open)>(dlsym(handle, "airspyhf_open"));
-        open_sn = reinterpret_cast<decltype(open_sn)>(dlsym(handle, "airspyhf_open_sn"));
-        close = reinterpret_cast<decltype(close)>(dlsym(handle, "airspyhf_close"));
-        get_samplerates = reinterpret_cast<decltype(get_samplerates)>(dlsym(handle, "airspyhf_get_samplerates"));
-        set_samplerate = reinterpret_cast<decltype(set_samplerate)>(dlsym(handle, "airspyhf_set_samplerate"));
-        set_freq = reinterpret_cast<decltype(set_freq)>(dlsym(handle, "airspyhf_set_freq"));
-        set_hf_agc = reinterpret_cast<decltype(set_hf_agc)>(dlsym(handle, "airspyhf_set_hf_agc"));
-        set_hf_att = reinterpret_cast<decltype(set_hf_att)>(dlsym(handle, "airspyhf_set_hf_att"));
-        set_hf_lna = reinterpret_cast<decltype(set_hf_lna)>(dlsym(handle, "airspyhf_set_hf_lna"));
-        start = reinterpret_cast<decltype(start)>(dlsym(handle, "airspyhf_start"));
-        stop = reinterpret_cast<decltype(stop)>(dlsym(handle, "airspyhf_stop"));
+        dynlibSym(handle, "airspyhf_list_devices", list_devices);
+        dynlibSym(handle, "airspyhf_open", open);
+        dynlibSym(handle, "airspyhf_open_sn", open_sn);
+        dynlibSym(handle, "airspyhf_close", close);
+        dynlibSym(handle, "airspyhf_get_samplerates", get_samplerates);
+        dynlibSym(handle, "airspyhf_set_samplerate", set_samplerate);
+        dynlibSym(handle, "airspyhf_set_freq", set_freq);
+        dynlibSym(handle, "airspyhf_set_hf_agc", set_hf_agc);
+        dynlibSym(handle, "airspyhf_set_hf_att", set_hf_att);
+        dynlibSym(handle, "airspyhf_set_hf_lna", set_hf_lna);
+        dynlibSym(handle, "airspyhf_start", start);
+        dynlibSym(handle, "airspyhf_stop", stop);
         ok = list_devices && (open || open_sn) && close && set_samplerate && set_freq && start && stop;
     }
 };

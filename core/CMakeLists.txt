@@ -57,7 +57,7 @@ add_library(kcbs2_drm_core STATIC
     dprk_text_keys.cpp
 )
 
-if(NOT APPLE)
+if(NOT APPLE AND NOT WIN32)
     file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/include/speexdsp_config_types.h
         "#ifndef KCBS2_SPEEXDSP_CONFIG_TYPES_H\n#define KCBS2_SPEEXDSP_CONFIG_TYPES_H\n#include <stdint.h>\ntypedef int16_t spx_int16_t;\ntypedef uint16_t spx_uint16_t;\ntypedef int32_t spx_int32_t;\ntypedef uint32_t spx_uint32_t;\n#endif\n")
 endif()
@@ -87,3 +87,6 @@ target_link_libraries(kcbs2_drm_core PUBLIC
     ZLIB::ZLIB
     Threads::Threads
 )
+if(WIN32)
+    target_link_libraries(kcbs2_drm_core PUBLIC ws2_32 winmm)
+endif()
