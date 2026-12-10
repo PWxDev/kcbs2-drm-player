@@ -114,10 +114,9 @@ jobs:
           rm -rf /tmp/airspyhf-src /tmp/airspyhf-build
           mkdir -p /tmp/airspyhf-src
           tar -xzf /tmp/airspyhf.tar.gz -C /tmp/airspyhf-src
-          cmake -S /tmp/airspyhf-src/airspyhf-master -B /tmp/airspyhf-build -G Ninja \
+          cmake -S /tmp/airspyhf-src/airspyhf-master/libairspyhf -B /tmp/airspyhf-build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DINSTALL_UDEV_RULES=OFF
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build /tmp/airspyhf-build -j"$(nproc)"
           find /tmp/airspyhf-build -name '*airspyhf*.dll' -exec cp {} "dist/${PKG_DIR}/" \;
           shopt -s nullglob
