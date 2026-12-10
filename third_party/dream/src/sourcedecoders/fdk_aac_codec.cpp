@@ -48,6 +48,7 @@ static void aacinfo(LIB_INFO& inf) {
 FdkAacCodec::FdkAacCodec() :
     hDecoder(nullptr), hEncoder(nullptr),bUsac(false),decode_buf()
 {
+#ifdef KCBS2_DREAM_VERBOSE_CODECS
     // Report FDK-AAC library information at startup
     LIB_INFO info;
     aacinfo(info);
@@ -56,6 +57,7 @@ FdkAacCodec::FdkAacCodec() :
              << " version " << info.versionStr
              << " (" << info.build_date << ")" << endl;
     }
+#endif
 }
 
 

@@ -94,6 +94,9 @@ jobs:
             mingw-w64-ucrt-x86_64-glfw
             mingw-w64-ucrt-x86_64-openssl
             mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-rtl-sdr
+            mingw-w64-ucrt-x86_64-hackrf
+            mingw-w64-ucrt-x86_64-libsndfile
 
       - name: Build & Package (Windows)
         if: matrix.os_name == 'windows-x86_64'
@@ -106,7 +109,23 @@ jobs:
           mkdir -p "dist/${PKG_DIR}/docs"
           cp build/kcbs2-drm-player.exe LICENSE README.md HISTORY.md ACKNOWLEDGMENTS.md "dist/${PKG_DIR}/"
           cp docs/screenshot-main.png "dist/${PKG_DIR}/docs/"
-          ldd build/kcbs2-drm-player.exe | awk '/\/ucrt64\/bin\// {print $3}' | sort -u | xargs -r -I{} cp "{}" "dist/${PKG_DIR}/"
+          shopt -s nullglob
+          for dll in /ucrt64/bin/librtlsdr*.dll /ucrt64/bin/libhackrf*.dll /ucrt64/bin/libsndfile*.dll; do
+            cp "$dll" "dist/${PKG_DIR}/"
+          done
+          for _ in 1 2 3 4; do
+            added=0
+            for dep in $(ldd "dist/${PKG_DIR}/kcbs2-drm-player.exe" "dist/${PKG_DIR}"/*.dll 2>/dev/null | awk '/\/ucrt64\/bin\// {print $3}' | sort -u); do
+              base="$(basename "$dep")"
+              if [ ! -f "dist/${PKG_DIR}/${base}" ]; then
+                cp "$dep" "dist/${PKG_DIR}/"
+                added=1
+              fi
+            done
+            [ "$added" -eq 0 ] && break
+          done
+          echo "=== Standalone Windows package backend check ==="
+          (cd "dist/${PKG_DIR}" && PATH="/c/Windows/System32:/c/Windows" ./kcbs2-drm-player.exe --list-backends)
           (cd dist && cmake -E tar cf "${PKG_DIR}.zip" --format=zip -- "${PKG_DIR}")
           (cd dist && sha256sum "${PKG_DIR}.zip" > "${PKG_DIR}.zip.sha256")
           rm -rf "dist/${PKG_DIR}"

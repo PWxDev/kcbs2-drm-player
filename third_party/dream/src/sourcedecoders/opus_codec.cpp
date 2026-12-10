@@ -524,10 +524,12 @@ OpusCodec::OpusCodec() :
 	if (hOpusLib == nullptr)
 	{
 		hOpusLib = CLibraryLoader::Load(LibNames, LibFuncs);
+#ifdef KCBS2_DREAM_VERBOSE_CODECS
 		if (!hOpusLib)
 			cerr << "No usable Opus library found" << endl;
 		else
 			cerr << "Got Opus library" << endl;
+#endif
 	}
 #endif
 }

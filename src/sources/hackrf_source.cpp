@@ -38,7 +38,7 @@ struct HackRfApi {
     HackRfApi() {
         handle = dynlibOpen({
 #ifdef _WIN32
-            "hackrf.dll", "libhackrf.dll"
+            "hackrf.dll", "libhackrf.dll", "libhackrf-0.dll"
 #elif defined(__APPLE__)
             "libhackrf.0.dylib", "libhackrf.dylib",
             "/opt/homebrew/lib/libhackrf.dylib", "/usr/local/lib/libhackrf.dylib"

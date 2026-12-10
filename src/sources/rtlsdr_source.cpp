@@ -28,7 +28,7 @@ struct RtlSdrApi {
     RtlSdrApi() {
         handle = dynlibOpen({
 #ifdef _WIN32
-            "rtlsdr.dll", "librtlsdr.dll"
+            "rtlsdr.dll", "librtlsdr.dll", "librtlsdr-0.dll"
 #elif defined(__APPLE__)
             "librtlsdr.0.dylib", "librtlsdr.dylib",
             "/opt/homebrew/lib/librtlsdr.0.dylib", "/usr/local/lib/librtlsdr.0.dylib"

@@ -106,20 +106,24 @@ AacCodec::AacCodec() :
     if (hFaadLib == nullptr)
     {
         hFaadLib = CLibraryLoader::Load(FaadLibNames, FaadLibFuncs);
+#ifdef KCBS2_DREAM_VERBOSE_CODECS
         if (!hFaadLib)
             cerr << "No usable FAAD2 aac decoder library found" << endl;
         else
             cerr << "Got FAAD2 library" << endl;
+#endif
     }
 #endif
 #ifndef USE_FAAC_LIBRARY
     if (hFaacLib == nullptr)
     {
         hFaacLib = CLibraryLoader::Load(FaacLibNames, FaacLibFuncs, FaacCheckCallback);
+#ifdef KCBS2_DREAM_VERBOSE_CODECS
         if (!hFaacLib)
             cerr << "No usable FAAC aac encoder library found" << endl;
         else
             cerr << "Got FAAC library" << endl;
+#endif
     }
 #endif
 }
