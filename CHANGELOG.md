@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to `kcbs2-drm-player` are documented in this file.
+
+## [Unreleased]
+
+### Fixed
+- **Windows Runtime DLL Bundling**: Windows release packages now include `librtlsdr` (with `libusb-1.0.dll`), `libhackrf`, and `libsndfile` (with FLAC/Ogg/Vorbis/Opus transitive dependencies) from MSYS2 UCRT64, add `librtlsdr-0.dll` / `libhackrf-0.dll` lookup candidates, and verify standalone `--list-backends` execution under a clean Windows `PATH`.
+- **Console Noise**: Silenced harmless Dream startup codec probe logs (`No usable FAAD2/FAAC/Opus library found`, `FDK-AAC library found`) from `stderr` unless compiled with `-DKCBS2_DREAM_VERBOSE_CODECS` (EVS and FDK-AAC decoders remain statically built-in).
+
+### Improved
+- **Release Notes Automation**: GitHub Release workflows on `v*` tags now extract structured sections from `CHANGELOG.md` (with automatic `git log` commit fallback), include SHA-256 checksums, and append the full version diff link.
+
+## [v0.1.2] - 2026-12-10
+
+### Added
+- **Cross-Platform Build Support (Linux / macOS / Windows)**:
+  - Added unified dynamic-library loader [`src/platform_dynlib.h`](src/platform_dynlib.h) supporting `.so` (Linux), `.dylib` (macOS), and `.dll` (Windows) across IQ input backends.
+  - Ported network IQ sockets (`src/sources/net_iq_source.cpp`) to Winsock2 on Windows and `SO_NOSIGPIPE` on macOS.
+  - Added native OS file-open dialogs (`GetOpenFileNameA` on Windows, `osascript` on macOS, `zenity`/`kdialog`/`yad` + built-in ImGui browser on Linux), macOS OpenGL forward-compatibility context hints, and CJK UI fonts for Windows/macOS.
+  - Added Windows `<chrono>` + `<thread>` implementation for Dream's `CPacer` (`third_party/dream/src/linux/Pacer.cpp`) and thread-safe `localtime_s` handling (`src/player_controller.cpp`).
+- **GitHub Actions CI & Release Workflow**: Added [`.github/workflows/ci.yml`](.github/workflows/ci.yml) building `linux-x86_64` (`ubuntu-24.04`), `macos-arm64` (`macos-15`), and `windows-x86_64` (`windows-latest` MSYS2 UCRT64) binaries plus `.sha256` checksums.
+
+### Fixed
+- **macOS (`macos-arm64`) Linking**: Switched cross-language C/C++ `sdrpp_evs_*` and `sdrpp_tcx_*` TLS globals from C++ `thread_local` to `__thread` so AppleClang Mach-O exports global TLV symbols linkable from C (`libkcbs2_evs_dec.a`).
+- **Windows (`windows-x86_64`) MSYS2 UCRT64 Build**:
+  - Fixed MinGW-w64 (`__MINGW32__`) type guards in EVS (`typedef.h`, `basop_settings.h`, `g192.c`, `jbm_types.h`).
+  - Added `WIN32_LEAN_AND_MEAN` to avoid C++17 `std::byte` vs `<rpcndr.h> byte` ambiguity, forced static `fdk-aac` via `CMP0077`, selected Dream's `soundnull` stub via `KCBS2_DREAM_NO_SOUND`, and added an OpenGL 1.1 fallback for `GL_CLAMP_TO_EDGE`.
+
+## [v0.1.1] - 2026-12-10
+
+### Added
+- Root `LICENSE` (`GPL-2.0-or-later`) and updated third-party licensing notices in `README.md`.
+- Live 4-role EVS decode screenshot (`docs/screenshot-main.png`) embedded in `README.md`.
+
+## [v0.1.0] - 2026-12-10
+
+### Added
+- Initial public release of `kcbs2-drm-player`: standalone C++17/ImGui/OpenGL/PortAudio DRM+ player with 4-role EVS real-time solver, xHE-AAC (`fdk-aac`), live FFT/waterfall, constellation/CIR/SNR/FAC/SDC/text telemetry, CLI IQ verification (`--verify-iq`), and 7 IQ input backends.

@@ -142,11 +142,62 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate structured Release Notes
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PREV_TAG="$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+          python3 - "${TAG}" "${PREV_TAG}" "${GITHUB_REPOSITORY}" > release-notes.md <<'PY'
+          import glob, re, subprocess, sys
+          from pathlib import Path
+
+          tag, prev_tag, repo = sys.argv[1], sys.argv[2], sys.argv[3]
+          tag_bare = tag.lstrip("v")
+          parts = []
+
+          changelog = Path("CHANGELOG.md")
+          section = ""
+          if changelog.exists():
+              text = changelog.read_text(encoding="utf-8")
+              pattern = re.compile(
+                  rf"^## \[(?:{re.escape(tag)}|{re.escape(tag_bare)})\][^\n]*\n(.*?)(?=^## \[|\Z)",
+                  re.MULTILINE | re.DOTALL,
+              )
+              m = pattern.search(text)
+              if m:
+                  section = m.group(1).strip()
+
+          if section:
+              parts.append(section)
+          else:
+              cmd = ["git", "log", "--no-merges", "--pretty=format:- %s (%h)"]
+              cmd.append(f"{prev_tag}..{tag}" if prev_tag else "-n20")
+              commits = subprocess.check_output(cmd, text=True).strip()
+              if commits:
+                  header = f"### Changes since `{prev_tag}`" if prev_tag else "### Changes"
+                  parts.append(f"{header}\n\n{commits}")
+
+          sha_files = sorted(glob.glob("release-assets/*.sha256"))
+          if sha_files:
+              lines = [Path(f).read_text(encoding="utf-8").strip() for f in sha_files]
+              parts.append("### SHA-256 Checksums\n```text\n" + "\n".join(lines) + "\n```")
+
+          if prev_tag and repo:
+              parts.append(f"**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{tag}")
+
+          print("\n\n".join(parts))
+          PY
 
       - name: Upload assets to GitHub Release
         env:
@@ -155,6 +206,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file release-notes.md
           else
-            gh release create "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --title "${TAG}" --generate-notes
+            gh release create "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --title "${TAG}" --notes-file release-notes.md
           fi
