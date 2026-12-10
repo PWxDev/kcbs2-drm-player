@@ -10,6 +10,9 @@
 #include "imgui_impl_opengl3.h"
 
 #include <GLFW/glfw3.h>
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
