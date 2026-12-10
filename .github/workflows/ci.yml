@@ -22,7 +22,7 @@ jobs:
           - os_name: linux-x86_64
             runner: ubuntu-24.04
           - os_name: macos-arm64
-            runner: macos-14
+            runner: macos-15
           - os_name: windows-x86_64
             runner: windows-latest
 

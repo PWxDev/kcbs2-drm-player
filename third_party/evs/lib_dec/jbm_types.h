@@ -10,7 +10,7 @@
 /**************************
 * internally used types
 ***************************/
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(__MINGW32__)
 #include <inttypes.h> /* part of C99 */
 #else
 

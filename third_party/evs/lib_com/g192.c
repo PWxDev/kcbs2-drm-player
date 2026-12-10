@@ -11,14 +11,18 @@
 #include <netinet/in.h>
 #include <stdint.h>
 #else
-#include <Winsock2.h>
+#include <winsock2.h>
 
+#ifdef _MSC_VER
 typedef unsigned short     uint16_t;
 typedef signed short       int16_t;
 typedef unsigned int       uint32_t;
 typedef signed int         int32_t;
 typedef unsigned __int64   uint64_t;
 typedef signed __int64     int64_t;
+#else
+#include <stdint.h>
+#endif
 #endif
 #include "options.h"
 #include "g192.h"

@@ -70,7 +70,7 @@ typedef unsigned long UWord32;
 typedef long long Word40;
 typedef int Flag;
 
-#elif defined(__unix__) || defined(__unix) || defined(__APPLE__)
+#elif defined(__unix__) || defined(__unix) || defined(__APPLE__) || defined(__MINGW32__)
 typedef signed char Word8;
 typedef unsigned char UWord8;
 typedef short Word16;

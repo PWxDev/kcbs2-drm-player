@@ -10,7 +10,7 @@
 
 #define _LONG                long
 #define _SHORT               short
-#ifdef _WIN32
+#ifdef _MSC_VER
 #define _INT64               __int64
 #else
 #define _INT64               long long
