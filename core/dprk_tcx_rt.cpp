@@ -30,10 +30,10 @@ void ACcontextMapping_encode2_no_mem_s17_LC(
 #undef SWAP
 
 extern "C" {
-thread_local int sdrpp_tcx_probe_mode = 0;
-thread_local void (*sdrpp_tcx_tree_cap_cb)(const Decoder_State*, int, int, int, const CONTEXT_HM_CONFIG*) = nullptr;
-thread_local void (*sdrpp_tcx_raw_cap_cb)(int, int, int, int, int, const int*) = nullptr;
-thread_local void (*sdrpp_tcx_lpd_cap_cb)(const Decoder_State*, int, const float*) = nullptr;
+__thread int sdrpp_tcx_probe_mode = 0;
+__thread void (*sdrpp_tcx_tree_cap_cb)(const Decoder_State*, int, int, int, const CONTEXT_HM_CONFIG*) = nullptr;
+__thread void (*sdrpp_tcx_raw_cap_cb)(int, int, int, int, int, const int*) = nullptr;
+__thread void (*sdrpp_tcx_lpd_cap_cb)(const Decoder_State*, int, const float*) = nullptr;
 }
 
 namespace drm {

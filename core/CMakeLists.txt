@@ -79,6 +79,9 @@ target_compile_definitions(kcbs2_drm_core PRIVATE
     EXPORT=
     EXECUTABLE_NAME=\"kcbs2-drm-player\"
 )
+if(WIN32)
+    target_compile_definitions(kcbs2_drm_core PRIVATE WIN32_LEAN_AND_MEAN)
+endif()
 target_compile_options(kcbs2_drm_core PRIVATE -O2 -Wno-deprecated-declarations -Wno-write-strings)
 target_link_libraries(kcbs2_drm_core PUBLIC
     fdk-aac

@@ -4,7 +4,7 @@
 #include <memory>
 
 extern "C" {
-extern thread_local int sdrpp_tcx_probe_mode;
+extern __thread int sdrpp_tcx_probe_mode;
 }
 
 namespace drm {

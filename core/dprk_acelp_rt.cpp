@@ -24,29 +24,29 @@ extern "C" {
 #undef SWAP
 
 extern "C" {
-thread_local int sdrpp_evs_early_stage = 0;
-thread_local int sdrpp_evs_captured_valid = 0;
-thread_local int sdrpp_evs_captured_ber = 0;
-thread_local int sdrpp_evs_captured_ct = 0;
-thread_local float sdrpp_evs_captured_lsf[16]{};
-thread_local float sdrpp_evs_captured_es = 0.0f;
-thread_local float sdrpp_evs_captured_sf0_pit = 0.0f;
-thread_local int sdrpp_evs_partial_mode = 0;
-thread_local float* sdrpp_evs_lsf_sweep_out = nullptr;
-thread_local int sdrpp_evs_lsf_presort_inv = 0;
-thread_local int sdrpp_evs_lsf_captured_inv = 0;
-thread_local int sdrpp_evs_hq_env_only = 0;
-thread_local int sdrpp_evs_hq_valid = 0;
-thread_local int sdrpp_evs_hq_clas = 0;
-thread_local int sdrpp_evs_hq_trans = 0;
-thread_local int sdrpp_evs_hq_bands = 0;
-thread_local int sdrpp_evs_hq_env_end = 0;
-thread_local float sdrpp_evs_hq_env[32]{};
-thread_local int sdrpp_evs_hq_sweep_j = -1;
-thread_local float* sdrpp_evs_hq_sweep_out = nullptr;
-thread_local int sdrpp_evs_hq_synth_mode = 3;
-thread_local int sdrpp_evs_hq_ecu_prev_bfi = 0;
-thread_local const float* sdrpp_evs_hq_ecu_mdct_ptr = nullptr;
+__thread int sdrpp_evs_early_stage = 0;
+__thread int sdrpp_evs_captured_valid = 0;
+__thread int sdrpp_evs_captured_ber = 0;
+__thread int sdrpp_evs_captured_ct = 0;
+__thread float sdrpp_evs_captured_lsf[16]{};
+__thread float sdrpp_evs_captured_es = 0.0f;
+__thread float sdrpp_evs_captured_sf0_pit = 0.0f;
+__thread int sdrpp_evs_partial_mode = 0;
+__thread float* sdrpp_evs_lsf_sweep_out = nullptr;
+__thread int sdrpp_evs_lsf_presort_inv = 0;
+__thread int sdrpp_evs_lsf_captured_inv = 0;
+__thread int sdrpp_evs_hq_env_only = 0;
+__thread int sdrpp_evs_hq_valid = 0;
+__thread int sdrpp_evs_hq_clas = 0;
+__thread int sdrpp_evs_hq_trans = 0;
+__thread int sdrpp_evs_hq_bands = 0;
+__thread int sdrpp_evs_hq_env_end = 0;
+__thread float sdrpp_evs_hq_env[32]{};
+__thread int sdrpp_evs_hq_sweep_j = -1;
+__thread float* sdrpp_evs_hq_sweep_out = nullptr;
+__thread int sdrpp_evs_hq_synth_mode = 3;
+__thread int sdrpp_evs_hq_ecu_prev_bfi = 0;
+__thread const float* sdrpp_evs_hq_ecu_mdct_ptr = nullptr;
 }
 
 namespace drm {

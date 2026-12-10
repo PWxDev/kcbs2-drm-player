@@ -3,33 +3,33 @@
 #include <cstdint>
 #include <memory>
 
-namespace drm {
-
 extern "C" {
-extern thread_local int sdrpp_evs_early_stage;
-extern thread_local int sdrpp_evs_captured_valid;
-extern thread_local int sdrpp_evs_captured_ber;
-extern thread_local int sdrpp_evs_captured_ct;
-extern thread_local float sdrpp_evs_captured_lsf[16];
-extern thread_local float sdrpp_evs_captured_es;
-extern thread_local float sdrpp_evs_captured_sf0_pit;
-extern thread_local int sdrpp_evs_partial_mode;
-extern thread_local float* sdrpp_evs_lsf_sweep_out;
-extern thread_local int sdrpp_evs_lsf_presort_inv;
-extern thread_local int sdrpp_evs_lsf_captured_inv;
-extern thread_local int sdrpp_evs_hq_env_only;
-extern thread_local int sdrpp_evs_hq_valid;
-extern thread_local int sdrpp_evs_hq_clas;
-extern thread_local int sdrpp_evs_hq_trans;
-extern thread_local int sdrpp_evs_hq_bands;
-extern thread_local int sdrpp_evs_hq_env_end;
-extern thread_local float sdrpp_evs_hq_env[32];
-extern thread_local int sdrpp_evs_hq_sweep_j;
-extern thread_local float* sdrpp_evs_hq_sweep_out;
-extern thread_local int sdrpp_evs_hq_synth_mode;
-extern thread_local int sdrpp_evs_hq_ecu_prev_bfi;
-extern thread_local const float* sdrpp_evs_hq_ecu_mdct_ptr;
+extern __thread int sdrpp_evs_early_stage;
+extern __thread int sdrpp_evs_captured_valid;
+extern __thread int sdrpp_evs_captured_ber;
+extern __thread int sdrpp_evs_captured_ct;
+extern __thread float sdrpp_evs_captured_lsf[16];
+extern __thread float sdrpp_evs_captured_es;
+extern __thread float sdrpp_evs_captured_sf0_pit;
+extern __thread int sdrpp_evs_partial_mode;
+extern __thread float* sdrpp_evs_lsf_sweep_out;
+extern __thread int sdrpp_evs_lsf_presort_inv;
+extern __thread int sdrpp_evs_lsf_captured_inv;
+extern __thread int sdrpp_evs_hq_env_only;
+extern __thread int sdrpp_evs_hq_valid;
+extern __thread int sdrpp_evs_hq_clas;
+extern __thread int sdrpp_evs_hq_trans;
+extern __thread int sdrpp_evs_hq_bands;
+extern __thread int sdrpp_evs_hq_env_end;
+extern __thread float sdrpp_evs_hq_env[32];
+extern __thread int sdrpp_evs_hq_sweep_j;
+extern __thread float* sdrpp_evs_hq_sweep_out;
+extern __thread int sdrpp_evs_hq_synth_mode;
+extern __thread int sdrpp_evs_hq_ecu_prev_bfi;
+extern __thread const float* sdrpp_evs_hq_ecu_mdct_ptr;
 }
+
+namespace drm {
 
 struct AcelpHqCrossHint {
     bool roleAccepted[4]{};

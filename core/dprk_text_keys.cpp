@@ -17,7 +17,7 @@ extern "C" {
 #include "cnst.h"
 #include "prot.h"
 #include "rom_com.h"
-extern thread_local int sdrpp_tcx_probe_mode;
+extern __thread int sdrpp_tcx_probe_mode;
 }
 
 namespace drm {
