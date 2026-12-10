@@ -17,6 +17,12 @@ constexpr size_t kMaxQueueChunks = 96;
 constexpr size_t kMaxEvsColumns = 120;
 constexpr size_t kMaxTextLog = 80;
 
+double sanitizeTuneOffsetHz(double offsetHz, double sampleRate) {
+    if (sampleRate <= 0.0) return 0.0;
+    const double maxOff = std::max(0.0, sampleRate * 0.48);
+    return (std::abs(offsetHz) > maxOff) ? 0.0 : offsetHz;
+}
+
 std::string nowHms() {
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
@@ -37,45 +43,49 @@ PlayerController::~PlayerController() {
     stop();
 }
 
-bool PlayerController::startFile(const FileSourceConfig& cfg, bool enableAudio) {
+bool PlayerController::startFile(const FileSourceConfig& cfg, bool enableAudio, std::optional<double> initialTuneOffsetHz) {
     blockOnFullQueue_.store(!cfg.realtimePacing, std::memory_order_relaxed);
     auto src = std::make_unique<FileSource>(cfg);
-    return startWithSource(std::move(src), cfg.centerHz, enableAudio);
+    return startWithSource(std::move(src), cfg.centerHz, enableAudio, initialTuneOffsetHz);
 }
 
-bool PlayerController::startRtlSdr(const RtlSdrConfig& cfg, bool enableAudio) {
+bool PlayerController::startRtlSdr(const RtlSdrConfig& cfg, bool enableAudio, std::optional<double> initialTuneOffsetHz) {
     blockOnFullQueue_.store(false, std::memory_order_relaxed);
     auto src = std::make_unique<RtlSdrSource>(cfg);
-    return startWithSource(std::move(src), cfg.centerHz, enableAudio);
+    return startWithSource(std::move(src), cfg.centerHz, enableAudio, initialTuneOffsetHz);
 }
 
-bool PlayerController::startUhd(const UhdConfig& cfg, bool enableAudio) {
+bool PlayerController::startUhd(const UhdConfig& cfg, bool enableAudio, std::optional<double> initialTuneOffsetHz) {
     blockOnFullQueue_.store(false, std::memory_order_relaxed);
     auto src = std::make_unique<UhdSource>(cfg);
-    return startWithSource(std::move(src), cfg.centerHz, enableAudio);
+    return startWithSource(std::move(src), cfg.centerHz, enableAudio, initialTuneOffsetHz);
 }
 
-bool PlayerController::startAirspyHf(const AirspyHfConfig& cfg, bool enableAudio) {
+bool PlayerController::startAirspyHf(const AirspyHfConfig& cfg, bool enableAudio, std::optional<double> initialTuneOffsetHz) {
     blockOnFullQueue_.store(false, std::memory_order_relaxed);
     auto src = std::make_unique<AirspyHfSource>(cfg);
-    return startWithSource(std::move(src), cfg.centerHz, enableAudio);
+    return startWithSource(std::move(src), cfg.centerHz, enableAudio, initialTuneOffsetHz);
 }
 
-bool PlayerController::startHackRf(const HackRfConfig& cfg, bool enableAudio) {
+bool PlayerController::startHackRf(const HackRfConfig& cfg, bool enableAudio, std::optional<double> initialTuneOffsetHz) {
     blockOnFullQueue_.store(false, std::memory_order_relaxed);
     auto src = std::make_unique<HackRfSource>(cfg);
-    return startWithSource(std::move(src), cfg.centerHz, enableAudio);
+    return startWithSource(std::move(src), cfg.centerHz, enableAudio, initialTuneOffsetHz);
 }
 
-bool PlayerController::startNetwork(const NetIqConfig& cfg, bool enableAudio) {
+bool PlayerController::startNetwork(const NetIqConfig& cfg, bool enableAudio, std::optional<double> initialTuneOffsetHz) {
     blockOnFullQueue_.store(false, std::memory_order_relaxed);
     auto src = std::make_unique<NetIqSource>(cfg);
-    return startWithSource(std::move(src), cfg.centerHz, enableAudio);
+    return startWithSource(std::move(src), cfg.centerHz, enableAudio, initialTuneOffsetHz);
 }
 
-bool PlayerController::startWithSource(std::unique_ptr<IqSource> src, double centerHz, bool enableAudio) {
+bool PlayerController::startWithSource(std::unique_ptr<IqSource> src, double centerHz, bool enableAudio,
+                                       std::optional<double> initialTuneOffsetHz) {
     stop();
 
+    if (initialTuneOffsetHz.has_value()) {
+        tuneOffsetHz_.store(*initialTuneOffsetHz, std::memory_order_relaxed);
+    }
     centerHz_.store(centerHz, std::memory_order_relaxed);
     audioEnabled_.store(enableAudio, std::memory_order_relaxed);
     queueDrops_.store(0, std::memory_order_relaxed);
@@ -141,12 +151,18 @@ void PlayerController::setCenterFrequency(double hz) {
     if (source_) source_->setFrequency(hz + loOffsetHz_.load(std::memory_order_relaxed));
 }
 
-void PlayerController::setLoOffsetHz(double hz) {
+void PlayerController::setLoOffsetHz(double hz, bool applyToSource) {
     loOffsetHz_.store(hz, std::memory_order_relaxed);
-    if (source_) source_->setFrequency(centerHz_.load(std::memory_order_relaxed) + hz);
+    if (applyToSource && source_) source_->setFrequency(centerHz_.load(std::memory_order_relaxed) + hz);
 }
 
 void PlayerController::setTuneOffsetHz(double offsetHz) {
+    if (running_.load(std::memory_order_relaxed) && source_) {
+        const double sr = source_->sampleRate();
+        if (sr > 0.0 && std::abs(offsetHz) > std::max(0.0, sr * 0.48)) {
+            return;
+        }
+    }
     tuneOffsetHz_.store(offsetHz, std::memory_order_relaxed);
 }
 
@@ -248,6 +264,9 @@ void PlayerController::decoderWorker() {
 
     std::vector<std::complex<float>> buf48;
     auto lastStatusAt = std::chrono::steady_clock::now();
+    bool hasValidOffset = false;
+    double lastValidOff = 0.0;
+    double lastSampleRate = 0.0;
 
     while (true) {
         IqChunk chunk;
@@ -265,7 +284,19 @@ void PlayerController::decoderWorker() {
         queueCv_.notify_all();
 
         ddc_.setChannelBandwidthHz(chanHalfBwHz_.load(std::memory_order_relaxed));
-        ddc_.configure(chunk.sampleRate, tuneOffsetHz_.load(std::memory_order_relaxed));
+        double rawOff = tuneOffsetHz_.load(std::memory_order_relaxed);
+        double validOff = sanitizeTuneOffsetHz(rawOff, chunk.sampleRate);
+        if (validOff != rawOff) {
+            if (hasValidOffset && lastSampleRate == chunk.sampleRate &&
+                sanitizeTuneOffsetHz(lastValidOff, chunk.sampleRate) == lastValidOff) {
+                validOff = lastValidOff;
+            }
+            tuneOffsetHz_.compare_exchange_strong(rawOff, validOff, std::memory_order_relaxed);
+        }
+        lastValidOff = validOff;
+        lastSampleRate = chunk.sampleRate;
+        hasValidOffset = true;
+        ddc_.configure(chunk.sampleRate, validOff);
         ddc_.process(chunk.samples.data(), chunk.samples.size(), buf48);
         if (!buf48.empty()) {
             engine.process(buf48.data(), buf48.size());

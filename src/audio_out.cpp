@@ -1,20 +1,65 @@
 #include "audio_out.h"
 
 #include <portaudio.h>
-#ifdef __linux__
 #include <fcntl.h>
+#ifdef _WIN32
+#include <io.h>
+#include <sys/stat.h>
+#else
 #include <unistd.h>
 #endif
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 
 namespace player {
 
 namespace {
 constexpr int kAudioRate = 48000;
 constexpr size_t kRingCapacityFrames = 48000 * 2; // 2 seconds max stereo buffer
+
+std::FILE* openExclusiveWavFile(const std::string& requestedPath, std::string& outFinalPath) {
+    namespace fs = std::filesystem;
+    const fs::path p(requestedPath);
+    const fs::path parent = p.parent_path();
+    const std::string stem = p.stem().string();
+    const std::string ext = p.has_extension() ? p.extension().string() : ".wav";
+    for (int idx = 1; idx < 10000; ++idx) {
+        const std::string cand = (idx == 1)
+            ? requestedPath
+            : (parent / (stem + "_" + std::to_string(idx) + ext)).string();
+#ifdef _WIN32
+        const int fd = ::_open(cand.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+        if (fd >= 0) {
+            std::FILE* fp = ::_fdopen(fd, "wb");
+            if (!fp) {
+                ::_close(fd);
+                return nullptr;
+            }
+            outFinalPath = cand;
+            return fp;
+        }
+#else
+        const int fd = ::open(cand.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0644);
+        if (fd >= 0) {
+            std::FILE* fp = ::fdopen(fd, "wb");
+            if (!fp) {
+                ::close(fd);
+                return nullptr;
+            }
+            outFinalPath = cand;
+            return fp;
+        }
+#endif
+        if (errno != EEXIST) {
+            return nullptr;
+        }
+    }
+    return nullptr;
+}
 
 struct ScopedStderrSilence {
 #ifdef __linux__
@@ -223,14 +268,14 @@ void AudioOut::pushPcm(const std::array<float, 2>* frames, size_t count) {
 
     if (recording_.load(std::memory_order_relaxed)) {
         std::lock_guard<std::mutex> wlk(wavMtx_);
-        if (wavFile_.is_open()) {
+        if (wavFile_) {
             std::vector<int16_t> pcm(count * 2);
             for (size_t i = 0; i < count; ++i) {
                 pcm[2 * i] = int16_t(std::clamp(frames[i][0], -1.0f, 1.0f) * 32767.0f);
                 pcm[2 * i + 1] = int16_t(std::clamp(frames[i][1], -1.0f, 1.0f) * 32767.0f);
             }
-            wavFile_.write(reinterpret_cast<const char*>(pcm.data()), std::streamsize(pcm.size() * sizeof(int16_t)));
-            wavDataBytes_ += uint64_t(pcm.size() * sizeof(int16_t));
+            const size_t written = std::fwrite(pcm.data(), sizeof(int16_t), pcm.size(), wavFile_);
+            wavDataBytes_ += uint64_t(written * sizeof(int16_t));
         }
     }
 }
@@ -238,8 +283,9 @@ void AudioOut::pushPcm(const std::array<float, 2>* frames, size_t count) {
 bool AudioOut::startWavRecording(const std::string& path) {
     stopWavRecording();
     std::lock_guard<std::mutex> wlk(wavMtx_);
-    wavFile_.open(path, std::ios::binary | std::ios::trunc);
-    if (!wavFile_.is_open()) return false;
+    std::string finalPath;
+    wavFile_ = openExclusiveWavFile(path, finalPath);
+    if (!wavFile_) return false;
 
     uint8_t hdr[44]{};
     std::memcpy(hdr, "RIFF", 4);
@@ -259,8 +305,12 @@ bool AudioOut::startWavRecording(const std::string& path) {
     std::memcpy(hdr + 32, &blockAlign, 2);
     std::memcpy(hdr + 34, &bps, 2);
     std::memcpy(hdr + 36, "data", 4);
-    wavFile_.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
-    wavPath_ = path;
+    if (std::fwrite(hdr, 1, sizeof(hdr), wavFile_) != sizeof(hdr)) {
+        std::fclose(wavFile_);
+        wavFile_ = nullptr;
+        return false;
+    }
+    wavPath_ = finalPath;
     wavDataBytes_ = 0;
     recording_.store(true, std::memory_order_relaxed);
     return true;
@@ -269,14 +319,15 @@ bool AudioOut::startWavRecording(const std::string& path) {
 void AudioOut::stopWavRecording() {
     std::lock_guard<std::mutex> wlk(wavMtx_);
     recording_.store(false, std::memory_order_relaxed);
-    if (wavFile_.is_open()) {
+    if (wavFile_) {
         const uint32_t dataSz = uint32_t(std::min<uint64_t>(wavDataBytes_, 0x7FFFFFFFUL));
         const uint32_t riffSz = 36u + dataSz;
-        wavFile_.seekp(4);
-        wavFile_.write(reinterpret_cast<const char*>(&riffSz), 4);
-        wavFile_.seekp(40);
-        wavFile_.write(reinterpret_cast<const char*>(&dataSz), 4);
-        wavFile_.close();
+        std::fseek(wavFile_, 4, SEEK_SET);
+        std::fwrite(&riffSz, 1, 4, wavFile_);
+        std::fseek(wavFile_, 40, SEEK_SET);
+        std::fwrite(&dataSz, 1, 4, wavFile_);
+        std::fclose(wavFile_);
+        wavFile_ = nullptr;
     }
 }
 

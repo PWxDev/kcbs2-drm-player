@@ -4,7 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
+#include <cstdio>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -72,7 +72,7 @@ private:
     std::atomic<unsigned> overflows_{0};
 
     mutable std::mutex wavMtx_;
-    std::ofstream wavFile_;
+    std::FILE* wavFile_ = nullptr;
     std::string wavPath_;
     uint64_t wavDataBytes_ = 0;
     std::atomic<bool> recording_{false};

@@ -253,16 +253,20 @@ void NetIqSource::stop() {
     setStatus("Disconnected");
 }
 
-bool NetIqSource::sendRtlTcpCmd(SocketConn& conn, uint8_t cmd, uint32_t param) {
+bool NetIqSource::sendRtlTcpCmdLocked(SocketConn& conn, uint8_t cmd, uint32_t param) {
     uint8_t pkt[5];
     pkt[0] = cmd;
     const uint32_t be = htonl(param);
     std::memcpy(pkt + 1, &be, 4);
-    std::lock_guard<std::mutex> lk(txMtx_);
     return conn.writeAll(pkt, sizeof(pkt));
 }
 
-bool NetIqSource::sendWsText(SocketConn& conn, const std::string& text) {
+bool NetIqSource::sendRtlTcpCmd(SocketConn& conn, uint8_t cmd, uint32_t param) {
+    std::lock_guard<std::mutex> lk(txMtx_);
+    return sendRtlTcpCmdLocked(conn, cmd, param);
+}
+
+bool NetIqSource::sendWsTextLocked(SocketConn& conn, const std::string& text) {
     std::vector<uint8_t> frame;
     frame.reserve(text.size() + 10);
     frame.push_back(0x81); // FIN + Text opcode
@@ -282,50 +286,44 @@ bool NetIqSource::sendWsText(SocketConn& conn, const std::string& text) {
     for (size_t i = 0; i < n; ++i) {
         frame.push_back(uint8_t(text[i]) ^ mask[i & 3]);
     }
-    std::lock_guard<std::mutex> lk(txMtx_);
     return conn.writeAll(frame.data(), frame.size());
+}
+
+bool NetIqSource::sendWsText(SocketConn& conn, const std::string& text) {
+    std::lock_guard<std::mutex> lk(txMtx_);
+    return sendWsTextLocked(conn, text);
+}
+
+bool NetIqSource::sendFrequencyLocked(SocketConn& conn, double hz) {
+    if (cfg_.protocol == NetProtocol::RtlTcp) {
+        return sendRtlTcpCmdLocked(conn, 0x01, uint32_t(hz));
+    }
+    if (cfg_.protocol == NetProtocol::KiwiSdr) {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "SET mod=iq low_cut=-6000 high_cut=6000 freq=%.3f", hz / 1000.0);
+        return sendWsTextLocked(conn, buf);
+    }
+    if (cfg_.protocol == NetProtocol::UberSdr) {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf), "{\"type\":\"tune\",\"frequency\":%lld,\"mode\":\"iq48\"}", static_cast<long long>(std::llround(hz)));
+        return sendWsTextLocked(conn, buf);
+    }
+    return true;
 }
 
 bool NetIqSource::setFrequency(double hz) {
     centerHz_.store(hz, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(txMtx_);
-    if (!activeConn_) return true;
-    if (cfg_.protocol == NetProtocol::RtlTcp) {
-        uint8_t pkt[5]{0x01, 0, 0, 0, 0};
-        const uint32_t be = htonl(uint32_t(hz));
-        std::memcpy(pkt + 1, &be, 4);
-        return activeConn_->writeAll(pkt, sizeof(pkt));
-    }
-    // KiwiSDR and UberSDR frequency retune
-    if (cfg_.protocol == NetProtocol::KiwiSdr) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "SET mod=iq low_cut=-6000 high_cut=6000 freq=%.3f", hz / 1000.0);
-        // Send directly under lock
-        std::string msg(buf);
-        std::vector<uint8_t> frame{0x81, uint8_t(0x80 | msg.size()), 0x11, 0x22, 0x33, 0x44};
-        for (size_t i = 0; i < msg.size(); ++i) frame.push_back(uint8_t(msg[i]) ^ frame[2 + (i & 3)]);
-        return activeConn_->writeAll(frame.data(), frame.size());
-    }
-    if (cfg_.protocol == NetProtocol::UberSdr) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "{\"type\":\"tune\",\"frequency\":%lld,\"mode\":\"iq48\"}", static_cast<long long>(std::llround(hz)));
-        std::string msg(buf);
-        std::vector<uint8_t> frame{0x81, uint8_t(0x80 | msg.size()), 0x12, 0x34, 0x56, 0x78};
-        for (size_t i = 0; i < msg.size(); ++i) frame.push_back(uint8_t(msg[i]) ^ frame[2 + (i & 3)]);
-        return activeConn_->writeAll(frame.data(), frame.size());
-    }
-    return true;
+    if (!activeConn_ || !protocolReady_) return true;
+    return sendFrequencyLocked(*activeConn_, hz);
 }
 
 bool NetIqSource::setGain(double gainDb) {
     const int tenths = int(std::llround(gainDb * 10.0));
     rtlGainTenths_.store(tenths, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(txMtx_);
-    if (activeConn_ && cfg_.protocol == NetProtocol::RtlTcp) {
-        uint8_t pkt[5]{0x04, 0, 0, 0, 0};
-        const uint32_t be = htonl(uint32_t(tenths));
-        std::memcpy(pkt + 1, &be, 4);
-        return activeConn_->writeAll(pkt, sizeof(pkt));
+    if (activeConn_ && protocolReady_ && cfg_.protocol == NetProtocol::RtlTcp) {
+        return sendRtlTcpCmdLocked(*activeConn_, 0x04, uint32_t(tenths));
     }
     return true;
 }
@@ -362,6 +360,7 @@ void NetIqSource::runLoop() {
     {
         std::lock_guard<std::mutex> lk(txMtx_);
         activeConn_ = &conn;
+        protocolReady_ = false;
     }
 
     if (cfg_.protocol == NetProtocol::RtlTcp) {
@@ -372,6 +371,7 @@ void NetIqSource::runLoop() {
 
     {
         std::lock_guard<std::mutex> lk(txMtx_);
+        protocolReady_ = false;
         activeConn_ = nullptr;
     }
     conn.closeConn();
@@ -388,12 +388,26 @@ void NetIqSource::runRtlTcp(SocketConn& conn) {
         return;
     }
     const double sr = cfg_.rtlTcpSampleRate;
+    const double initHz = centerHz_.load(std::memory_order_relaxed);
+    const int initGain = rtlGainTenths_.load(std::memory_order_relaxed);
     sampleRate_.store(sr, std::memory_order_relaxed);
     sendRtlTcpCmd(conn, 0x02, uint32_t(sr));
     sendRtlTcpCmd(conn, 0x09, uint32_t(cfg_.rtlTcpDirectSampling));
-    sendRtlTcpCmd(conn, 0x01, uint32_t(centerHz_.load(std::memory_order_relaxed)));
+    sendRtlTcpCmd(conn, 0x01, uint32_t(initHz));
     sendRtlTcpCmd(conn, 0x03, 1); // manual gain
-    sendRtlTcpCmd(conn, 0x04, uint32_t(rtlGainTenths_.load(std::memory_order_relaxed)));
+    sendRtlTcpCmd(conn, 0x04, uint32_t(initGain));
+    {
+        std::lock_guard<std::mutex> lk(txMtx_);
+        protocolReady_ = true;
+        const double curHz = centerHz_.load(std::memory_order_relaxed);
+        if (std::abs(curHz - initHz) > 0.5) {
+            sendFrequencyLocked(conn, curHz);
+        }
+        const int curGain = rtlGainTenths_.load(std::memory_order_relaxed);
+        if (curGain != initGain) {
+            sendRtlTcpCmdLocked(conn, 0x04, uint32_t(curGain));
+        }
+    }
 
     setStatus("Streaming rtl_tcp " + cfg_.host + ":" + std::to_string(cfg_.port));
     std::vector<uint8_t> raw(16384);
@@ -421,6 +435,7 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
     RAND_bytes(nonce, sizeof(nonce));
     const std::string wsKey = base64Encode(nonce, sizeof(nonce));
 
+    const double initHz = centerHz_.load(std::memory_order_relaxed);
     std::string reqPath = cfg_.path.empty() ? "/" : cfg_.path;
     if (reqPath[0] != '/') reqPath = "/" + reqPath;
     if (cfg_.protocol == NetProtocol::KiwiSdr && reqPath.find("/SND") == std::string::npos) {
@@ -429,7 +444,7 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
                             .count();
         reqPath = "/" + std::to_string(ms) + "/SND";
     } else if (cfg_.protocol == NetProtocol::UberSdr && reqPath.find('?') == std::string::npos) {
-        reqPath += "?frequency=" + std::to_string(static_cast<long long>(std::llround(centerHz_.load(std::memory_order_relaxed)))) + "&mode=iq48";
+        reqPath += "?frequency=" + std::to_string(static_cast<long long>(std::llround(initHz))) + "&mode=iq48";
     }
 
     std::ostringstream oss;
@@ -470,7 +485,7 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
         char tuneBuf[160];
         std::snprintf(tuneBuf, sizeof(tuneBuf),
                       "SET mod=iq low_cut=-6000 high_cut=6000 freq=%.3f",
-                      centerHz_.load(std::memory_order_relaxed) / 1000.0);
+                      initHz / 1000.0);
         sendWsText(conn, tuneBuf);
         sendWsText(conn, "SET AR OK in=12000 out=48000");
         sendWsText(conn, "SET compression=0");
@@ -478,6 +493,14 @@ void NetIqSource::runWebSocket(SocketConn& conn) {
         sampleRate_.store(12000.0, std::memory_order_relaxed);
     } else {
         sampleRate_.store(48000.0, std::memory_order_relaxed);
+    }
+    {
+        std::lock_guard<std::mutex> lk(txMtx_);
+        protocolReady_ = true;
+        const double curHz = centerHz_.load(std::memory_order_relaxed);
+        if (std::abs(curHz - initHz) > 0.5) {
+            sendFrequencyLocked(conn, curHz);
+        }
     }
 
     setStatus(std::string("Streaming ") + name() + " (" + cfg_.host + ":" + std::to_string(cfg_.port) + ")");

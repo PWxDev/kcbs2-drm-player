@@ -23,6 +23,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cmath>
@@ -47,8 +48,11 @@ namespace {
 
 struct AppUiState {
     PlayerController ctrl;
-    int sourceIdx = 0; // 0=File, 1=RTL-SDR, 2=USRP B210, 3=AirspyHF, 4=HackRF, 5=Network
+    int sourceIdx = 0;       // 0=File, 1=RTL-SDR, 2=USRP B210, 3=AirspyHF, 4=HackRF, 5=Network
+    int activeSourceIdx = -1; // sourceIdx currently streaming, or -1 when stopped
     char filePath[512] = "";
+    std::string activeFilePath;
+    std::string fileOffsetOwnerPath;
     int fileRawRateIdx = 0; // 0=48k, 1=12k, 2=192k, 3=1024k, 4=2400k
     bool fileLoop = true;
     int fileSpeedIdx = 1; // 0=0.5x, 1=1x, 2=2x, 3=4x
@@ -56,6 +60,7 @@ struct AppUiState {
     double centerKHz = 3205.0;
     double loOffsetKHz = 0.0;
     float tuneOffsetHz = 0.0f;
+    std::array<float, 6> tuneOffsetBySource{};
     float gainDb = 38.0f;
     int filterBwIdx = 0; // 0=+/-7.5k, 1=+/-5.5k, 2=+/-12k
     int fftZoomIdx = 0;  // 0=Full, 1=+/-100k, 2=+/-25k
@@ -302,11 +307,33 @@ void drawEvsTimeline(const UiSnapshot& snap, float widthPx) {
     ImGui::PopTextWrapPos();
 }
 
+std::string normalizeUiPath(const std::string& raw);
+
 void startSelectedSource(AppUiState& ui) {
     static constexpr double kFilterBws[] = {7500.0, 5500.0, 12000.0};
     const double rfHz = ui.centerKHz * 1000.0;
     const double hwHz = (ui.centerKHz + ui.loOffsetKHz) * 1000.0;
     ui.uiToast.clear();
+
+    std::string normalizedFilePath;
+    if (ui.sourceIdx == 0) {
+        normalizedFilePath = normalizeUiPath(ui.filePath);
+        if (!ui.fileOffsetOwnerPath.empty() && !normalizedFilePath.empty() &&
+            normalizedFilePath != ui.fileOffsetOwnerPath) {
+            ui.tuneOffsetBySource[0] = 0.0f;
+        }
+    }
+
+    // Stop any previous worker thread before updating DSP/offset parameters so
+    // the retiring worker cannot sanitize the new source's offset against the old rate.
+    ui.ctrl.stop();
+    ui.activeSourceIdx = -1;
+    ui.activeFilePath.clear();
+    ui.tuneOffsetHz = ui.tuneOffsetBySource[size_t(ui.sourceIdx)];
+    ui.ctrl.setLoOffsetHz((ui.sourceIdx == 0) ? 0.0 : (ui.loOffsetKHz * 1000.0), false);
+    ui.ctrl.setChannelBandwidthHz(kFilterBws[std::clamp(ui.filterBwIdx, 0, 2)]);
+    ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
+
     bool ok = false;
     switch (ui.sourceIdx) {
         case 0: {
@@ -317,7 +344,7 @@ void startSelectedSource(AppUiState& ui) {
             cfg.loop = ui.fileLoop;
             cfg.realtimePacing = true;
             cfg.playbackSpeed = kSpeeds[ui.fileSpeedIdx];
-            ok = ui.ctrl.startFile(cfg, true);
+            ok = ui.ctrl.startFile(cfg, true, double(ui.tuneOffsetHz));
             break;
         }
         case 1: {
@@ -328,7 +355,7 @@ void startSelectedSource(AppUiState& ui) {
             cfg.gainDb = ui.gainDb;
             cfg.agc = ui.rtlAgc;
             cfg.directSampling = ui.rtlDirectMode;
-            ok = ui.ctrl.startRtlSdr(cfg, true);
+            ok = ui.ctrl.startRtlSdr(cfg, true, double(ui.tuneOffsetHz));
             break;
         }
         case 2: {
@@ -339,7 +366,7 @@ void startSelectedSource(AppUiState& ui) {
             cfg.gainDb = ui.gainDb;
             cfg.antenna = ui.uhdAntenna;
             cfg.clockSource = ui.uhdClock;
-            ok = ui.ctrl.startUhd(cfg, true);
+            ok = ui.ctrl.startUhd(cfg, true, double(ui.tuneOffsetHz));
             break;
         }
         case 3: {
@@ -352,7 +379,7 @@ void startSelectedSource(AppUiState& ui) {
             cfg.hfAgc = ui.airspyAgc;
             cfg.hfLna = ui.airspyLna;
             cfg.attDb = ui.airspyAtt;
-            ok = ui.ctrl.startAirspyHf(cfg, true);
+            ok = ui.ctrl.startAirspyHf(cfg, true, double(ui.tuneOffsetHz));
             break;
         }
         case 4: {
@@ -365,7 +392,7 @@ void startSelectedSource(AppUiState& ui) {
             cfg.lnaGainDb = ui.hackrfLna;
             cfg.vgaGainDb = ui.hackrfVga;
             cfg.ampEnable = ui.hackrfAmp;
-            ok = ui.ctrl.startHackRf(cfg, true);
+            ok = ui.ctrl.startHackRf(cfg, true, double(ui.tuneOffsetHz));
             break;
         }
         case 5: {
@@ -378,19 +405,25 @@ void startSelectedSource(AppUiState& ui) {
             cfg.centerHz = hwHz;
             cfg.rtlTcpSampleRate = kRtlRates[ui.netRtlRateIdx];
             cfg.rtlTcpGainTenths = int(ui.gainDb * 10.0f);
-            ok = ui.ctrl.startNetwork(cfg, true);
+            ok = ui.ctrl.startNetwork(cfg, true, double(ui.tuneOffsetHz));
             break;
         }
     }
     if (ok) {
+        ui.activeSourceIdx = ui.sourceIdx;
+        if (ui.sourceIdx == 0 && !normalizedFilePath.empty()) {
+            ui.activeFilePath = normalizedFilePath;
+            ui.fileOffsetOwnerPath = normalizedFilePath;
+        } else {
+            ui.activeFilePath.clear();
+        }
         ui.ctrl.setDisplayCenterHz(rfHz);
-        ui.ctrl.setLoOffsetHz((ui.sourceIdx == 0) ? 0.0 : (ui.loOffsetKHz * 1000.0));
-        ui.ctrl.setChannelBandwidthHz(kFilterBws[std::clamp(ui.filterBwIdx, 0, 2)]);
-        ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
         ui.ctrl.setFftRange(ui.minDb, ui.maxDb);
         ui.ctrl.setAudioVolume(ui.volume);
         ui.ctrl.setAudioMuted(ui.muted);
     } else {
+        ui.activeSourceIdx = -1;
+        ui.activeFilePath.clear();
         ui.uiToast = "Start failed: " + ui.ctrl.snapshot().sourceStatus;
     }
 }
@@ -414,6 +447,11 @@ std::string configFilePath() {
 void loadConfig(AppUiState& ui) {
     std::ifstream in(configFilePath());
     if (!in.is_open()) return;
+    float legacyTuneOffset = 0.0f;
+    bool hasLegacyTuneOffset = false;
+    std::array<bool, 6> hasPerSourceOffset{};
+    std::string loadedOwnerPath;
+    bool hasOwnerPath = false;
     std::string line;
     while (std::getline(in, line)) {
         const auto eq = line.find('=');
@@ -422,12 +460,23 @@ void loadConfig(AppUiState& ui) {
         const std::string v = line.substr(eq + 1);
         if (k == "sourceIdx") ui.sourceIdx = std::clamp(std::atoi(v.c_str()), 0, 5);
         else if (k == "filePath") std::snprintf(ui.filePath, sizeof(ui.filePath), "%s", v.c_str());
+        else if (k == "fileOffsetOwnerPath") {
+            loadedOwnerPath = v;
+            hasOwnerPath = true;
+        }
         else if (k == "fileRawRateIdx") ui.fileRawRateIdx = std::clamp(std::atoi(v.c_str()), 0, 4);
         else if (k == "fileLoop") ui.fileLoop = (v == "1");
         else if (k == "fileSpeedIdx") ui.fileSpeedIdx = std::clamp(std::atoi(v.c_str()), 0, 3);
         else if (k == "centerKHz") ui.centerKHz = std::atof(v.c_str());
         else if (k == "loOffsetKHz") ui.loOffsetKHz = std::atof(v.c_str());
-        else if (k == "tuneOffsetHz") ui.tuneOffsetHz = float(std::atof(v.c_str()));
+        else if (k == "tuneOffsetHz") {
+            legacyTuneOffset = float(std::atof(v.c_str()));
+            hasLegacyTuneOffset = true;
+        } else if (k.rfind("tuneOffsetHz_", 0) == 0 && k.size() == 14 && k[13] >= '0' && k[13] <= '5') {
+            const size_t idx = size_t(k[13] - '0');
+            ui.tuneOffsetBySource[idx] = float(std::atof(v.c_str()));
+            hasPerSourceOffset[idx] = true;
+        }
         else if (k == "gainDb") ui.gainDb = float(std::atof(v.c_str()));
         else if (k == "filterBwIdx") ui.filterBwIdx = std::clamp(std::atoi(v.c_str()), 0, 2);
         else if (k == "fftZoomIdx") ui.fftZoomIdx = std::clamp(std::atoi(v.c_str()), 0, 2);
@@ -459,6 +508,22 @@ void loadConfig(AppUiState& ui) {
         else if (k == "muted") ui.muted = (v == "1");
         else if (k == "audioDeviceName") ui.savedAudioDevName = v;
     }
+    if (hasLegacyTuneOffset && !hasPerSourceOffset[size_t(ui.sourceIdx)]) {
+        ui.tuneOffsetBySource[size_t(ui.sourceIdx)] = legacyTuneOffset;
+    }
+    const std::string normLoadedFile = normalizeUiPath(ui.filePath);
+    if (hasOwnerPath) {
+        const std::string normOwner = normalizeUiPath(loadedOwnerPath);
+        if (!normOwner.empty() && !normLoadedFile.empty() && normOwner != normLoadedFile) {
+            ui.tuneOffsetBySource[0] = 0.0f;
+            ui.fileOffsetOwnerPath = normLoadedFile;
+        } else {
+            ui.fileOffsetOwnerPath = normOwner.empty() ? normLoadedFile : normOwner;
+        }
+    } else {
+        ui.fileOffsetOwnerPath = normLoadedFile;
+    }
+    ui.tuneOffsetHz = ui.tuneOffsetBySource[size_t(ui.sourceIdx)];
 }
 
 void saveConfig(const AppUiState& ui) {
@@ -468,15 +533,26 @@ void saveConfig(const AppUiState& ui) {
     fs::create_directories(p.parent_path(), ec);
     std::ofstream out(p, std::ios::trunc);
     if (!out.is_open()) return;
+    const std::string normCurFile = normalizeUiPath(ui.filePath);
+    std::array<float, 6> offsetsToSave = ui.tuneOffsetBySource;
+    std::string ownerToSave = ui.fileOffsetOwnerPath;
+    if (!ownerToSave.empty() && !normCurFile.empty() && normCurFile != ownerToSave) {
+        offsetsToSave[0] = 0.0f;
+        ownerToSave = normCurFile;
+    }
     out << "sourceIdx=" << ui.sourceIdx << "\n"
         << "filePath=" << ui.filePath << "\n"
+        << "fileOffsetOwnerPath=" << ownerToSave << "\n"
         << "fileRawRateIdx=" << ui.fileRawRateIdx << "\n"
         << "fileLoop=" << (ui.fileLoop ? 1 : 0) << "\n"
         << "fileSpeedIdx=" << ui.fileSpeedIdx << "\n"
         << "centerKHz=" << ui.centerKHz << "\n"
         << "loOffsetKHz=" << ui.loOffsetKHz << "\n"
-        << "tuneOffsetHz=" << ui.tuneOffsetHz << "\n"
-        << "gainDb=" << ui.gainDb << "\n"
+        << "tuneOffsetHz=" << offsetsToSave[size_t(ui.sourceIdx)] << "\n";
+    for (size_t i = 0; i < offsetsToSave.size(); ++i) {
+        out << "tuneOffsetHz_" << i << "=" << offsetsToSave[i] << "\n";
+    }
+    out << "gainDb=" << ui.gainDb << "\n"
         << "filterBwIdx=" << ui.filterBwIdx << "\n"
         << "fftZoomIdx=" << ui.fftZoomIdx << "\n"
         << "rtlDevIdx=" << ui.rtlDevIdx << "\n"
@@ -527,6 +603,7 @@ void refreshAudioDevices(AppUiState& ui) {
 }
 
 std::string makeTimestampedWavPath(double centerKHz) {
+    namespace fs = std::filesystem;
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
 #ifdef _WIN32
@@ -534,12 +611,19 @@ std::string makeTimestampedWavPath(double centerKHz) {
 #else
     localtime_r(&t, &tm);
 #endif
-    char buf[128];
-    std::snprintf(buf, sizeof(buf), "kcbs2_%dk_%04d%02d%02d_%02d%02d%02d.wav",
+    char stem[128];
+    std::snprintf(stem, sizeof(stem), "kcbs2_%dk_%04d%02d%02d_%02d%02d%02d",
                   int(std::llround(centerKHz)),
                   tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
                   tm.tm_hour, tm.tm_min, tm.tm_sec);
-    return buf;
+    std::error_code ec;
+    std::string candidate = std::string(stem) + ".wav";
+    if (!fs::exists(candidate, ec)) return candidate;
+    for (int idx = 2; idx < 10000; ++idx) {
+        candidate = std::string(stem) + "_" + std::to_string(idx) + ".wav";
+        if (!fs::exists(candidate, ec)) return candidate;
+    }
+    return std::string(stem) + ".wav";
 }
 
 bool isRtlBlogV4Label(const std::string& label) {
@@ -887,10 +971,14 @@ int runGuiApp(const std::string& initialIqFile) {
     refreshAudioDevices(ui);
     ui.ctrl.setFftRange(ui.minDb, ui.maxDb);
     ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
-    ui.ctrl.setLoOffsetHz(ui.loOffsetKHz * 1000.0);
+    ui.ctrl.setLoOffsetHz(ui.loOffsetKHz * 1000.0, false);
     if (!initialIqFile.empty()) {
+        if (initialIqFile != ui.filePath) {
+            ui.tuneOffsetBySource[0] = 0.0f;
+        }
         std::snprintf(ui.filePath, sizeof(ui.filePath), "%s", initialIqFile.c_str());
         ui.sourceIdx = 0;
+        ui.tuneOffsetHz = ui.tuneOffsetBySource[0];
         startSelectedSource(ui);
     }
 
@@ -911,8 +999,12 @@ int runGuiApp(const std::string& initialIqFile) {
                 }
             }
             if (!chosen.empty()) {
+                if (chosen != ui.filePath) {
+                    ui.tuneOffsetBySource[0] = 0.0f;
+                }
                 std::snprintf(ui.filePath, sizeof(ui.filePath), "%s", chosen.c_str());
                 ui.sourceIdx = 0;
+                ui.tuneOffsetHz = ui.tuneOffsetBySource[0];
                 startSelectedSource(ui);
             }
             if (openFallback) {
@@ -924,6 +1016,18 @@ int runGuiApp(const std::string& initialIqFile) {
         ImGui::NewFrame();
 
         const UiSnapshot snap = ui.ctrl.snapshot();
+        if (!snap.running) {
+            ui.activeSourceIdx = -1;
+            ui.activeFilePath.clear();
+        } else if (ui.activeSourceIdx >= 0 && ui.activeSourceIdx < int(ui.tuneOffsetBySource.size())) {
+            if (std::abs(double(ui.tuneOffsetBySource[size_t(ui.activeSourceIdx)]) - snap.tuneOffsetHz) > 0.5) {
+                ui.tuneOffsetBySource[size_t(ui.activeSourceIdx)] = float(snap.tuneOffsetHz);
+            }
+            if (ui.activeSourceIdx == ui.sourceIdx) {
+                ui.tuneOffsetHz = ui.tuneOffsetBySource[size_t(ui.sourceIdx)];
+            }
+        }
+        const bool editingActiveSource = (snap.running && ui.activeSourceIdx == ui.sourceIdx);
         if (snap.fft.frameCount != ui.lastWfFrame && snap.fft.waterfallRgba.size() == size_t(FftWaterfall::kFftSize) * size_t(FftWaterfall::kWfRows)) {
             glBindTexture(GL_TEXTURE_2D, ui.wfTex);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, FftWaterfall::kFftSize, FftWaterfall::kWfRows,
@@ -945,6 +1049,7 @@ int runGuiApp(const std::string& initialIqFile) {
             ImGui::SetNextItemWidth(140);
             if (ImGui::Combo("Source", &ui.sourceIdx, sourceNames, 6)) {
                 ui.uiToast.clear();
+                ui.tuneOffsetHz = ui.tuneOffsetBySource[size_t(ui.sourceIdx)];
                 if (ui.sourceIdx == 1 || ui.sourceIdx == 3 || ui.sourceIdx == 4) {
                     refreshDevices(ui, ui.sourceIdx);
                 }
@@ -966,15 +1071,27 @@ int runGuiApp(const std::string& initialIqFile) {
                 ui.ctrl.setCenterFrequency(ui.centerKHz * 1000.0);
             }
             ImGui::SameLine();
-            const float maxOffset = float(std::max(4000.0, snap.sampleRate * 0.48));
+            const float maxOffset = float(std::max(0.0, snap.sampleRate * 0.48));
             ImGui::SetNextItemWidth(115);
             if (ImGui::SliderFloat("Offset Hz", &ui.tuneOffsetHz, -maxOffset, maxOffset, "%.0f")) {
-                ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
+                ui.tuneOffsetBySource[size_t(ui.sourceIdx)] = ui.tuneOffsetHz;
+                if (ui.sourceIdx == 0) {
+                    ui.fileOffsetOwnerPath = (editingActiveSource && !ui.activeFilePath.empty())
+                        ? ui.activeFilePath
+                        : normalizeUiPath(ui.filePath);
+                }
+                if (editingActiveSource || !snap.running) {
+                    ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
+                }
             }
             ImGui::SameLine();
             if (snap.running) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.22f, 0.22f, 1.0f));
-                if (ImGui::Button("STOP", ImVec2(68, 0))) ui.ctrl.stop();
+                if (ImGui::Button("STOP", ImVec2(68, 0))) {
+                    ui.ctrl.stop();
+                    ui.activeSourceIdx = -1;
+                    ui.activeFilePath.clear();
+                }
                 ImGui::PopStyleColor();
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.58f, 0.32f, 1.0f));
@@ -995,10 +1112,13 @@ int runGuiApp(const std::string& initialIqFile) {
             } else {
                 if (ImGui::Button("Rec WAV")) {
                     const std::string p = makeTimestampedWavPath(ui.centerKHz);
-                    std::snprintf(ui.wavPath, sizeof(ui.wavPath), "%s", p.c_str());
-                    if (ui.ctrl.startWavRecording(ui.wavPath)) {
-                        ui.uiToast = "Recording WAV: " + p;
+                    if (ui.ctrl.startWavRecording(p)) {
+                        std::string actual = ui.ctrl.recordingPath();
+                        if (actual.empty()) actual = p;
+                        std::snprintf(ui.wavPath, sizeof(ui.wavPath), "%s", actual.c_str());
+                        ui.uiToast = "Recording WAV: " + actual;
                     } else {
+                        std::snprintf(ui.wavPath, sizeof(ui.wavPath), "%s", p.c_str());
                         ui.uiToast = "Failed to open WAV: " + p;
                     }
                 }
@@ -1028,9 +1148,9 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::SetNextItemWidth(82);
                 ImGui::Combo("Raw SR", &ui.fileRawRateIdx, rNames, 5);
                 ImGui::SameLine();
-                if (ImGui::Checkbox("Loop", &ui.fileLoop)) ui.ctrl.setLoop(ui.fileLoop);
+                if (ImGui::Checkbox("Loop", &ui.fileLoop) && editingActiveSource) ui.ctrl.setLoop(ui.fileLoop);
                 ImGui::SameLine();
-                if (snap.seekable && snap.running) {
+                if (snap.seekable && editingActiveSource) {
                     if (ImGui::Button(snap.paused ? "Resume" : "Pause")) ui.ctrl.setPaused(!snap.paused);
                     ImGui::SameLine();
                     float p = snap.progress;
@@ -1040,30 +1160,30 @@ int runGuiApp(const std::string& initialIqFile) {
                 }
                 const char* spdNames[] = {"0.5x", "1x", "2x", "4x"};
                 ImGui::SetNextItemWidth(64);
-                if (ImGui::Combo("Spd", &ui.fileSpeedIdx, spdNames, 4)) ui.ctrl.setPlaybackSpeed(kSpeeds[ui.fileSpeedIdx]);
+                if (ImGui::Combo("Spd", &ui.fileSpeedIdx, spdNames, 4) && editingActiveSource) ui.ctrl.setPlaybackSpeed(kSpeeds[ui.fileSpeedIdx]);
             } else if (ui.sourceIdx == 1) {
                 if (drawDeviceCombo("Device##rtl", 220.0f, ui.rtlDevices, ui.rtlDevIdx, "(No RTL-SDR found)")) {
                     if (ui.rtlDevIdx >= 0 && ui.rtlDevIdx < int(ui.rtlDevices.size()) &&
                         isRtlBlogV4Label(ui.rtlDevices[size_t(ui.rtlDevIdx)])) {
                         ui.rtlDirectMode = 0;
                     }
-                    if (snap.running) startSelectedSource(ui);
+                    if (editingActiveSource) startSelectedSource(ui);
                 }
                 ImGui::SameLine();
                 if (ImGui::Button("Refresh##rtl")) refreshDevices(ui, 1);
                 ImGui::SameLine();
                 const char* rNames[] = {"1.024 MSPS", "2.048 MSPS", "2.400 MSPS"};
                 ImGui::SetNextItemWidth(105);
-                if (ImGui::Combo("Rate", &ui.rtlRateIdx, rNames, 3) && snap.running) startSelectedSource(ui);
+                if (ImGui::Combo("Rate", &ui.rtlRateIdx, rNames, 3) && editingActiveSource) startSelectedSource(ui);
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(95);
-                if (ImGui::SliderFloat("Gain dB", &ui.gainDb, 0.0f, 49.6f, "%.1f")) ui.ctrl.setGainDb(ui.gainDb);
+                if (ImGui::SliderFloat("Gain dB", &ui.gainDb, 0.0f, 49.6f, "%.1f") && editingActiveSource) ui.ctrl.setGainDb(ui.gainDb);
                 ImGui::SameLine();
-                if (ImGui::Checkbox("AGC", &ui.rtlAgc) && snap.running) startSelectedSource(ui);
+                if (ImGui::Checkbox("AGC", &ui.rtlAgc) && editingActiveSource) startSelectedSource(ui);
                 ImGui::SameLine();
                 const char* dsNames[] = {"Off (V4 / Upconv)", "I-Branch", "Q-Branch (V3 HF)"};
                 ImGui::SetNextItemWidth(135);
-                if (ImGui::Combo("Direct", &ui.rtlDirectMode, dsNames, 3) && snap.running) startSelectedSource(ui);
+                if (ImGui::Combo("Direct", &ui.rtlDirectMode, dsNames, 3) && editingActiveSource) startSelectedSource(ui);
             } else if (ui.sourceIdx == 2) {
                 if (drawDeviceCombo("Device##uhd", 205.0f, ui.uhdDevices, ui.uhdDevIdx, "(Click Refresh or type Args)")) {
                     if (ui.uhdDevIdx >= 0 && ui.uhdDevIdx < int(ui.uhdDevices.size())) {
@@ -1078,10 +1198,10 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::SameLine();
                 const char* uRates[] = {"500 kSPS", "1.0 MSPS", "2.0 MSPS"};
                 ImGui::SetNextItemWidth(95);
-                if (ImGui::Combo("Rate", &ui.uhdRateIdx, uRates, 3) && snap.running) startSelectedSource(ui);
+                if (ImGui::Combo("Rate", &ui.uhdRateIdx, uRates, 3) && editingActiveSource) startSelectedSource(ui);
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(100);
-                if (ImGui::SliderFloat("Gain dB", &ui.gainDb, 0.0f, 76.0f, "%.1f")) ui.ctrl.setGainDb(ui.gainDb);
+                if (ImGui::SliderFloat("Gain dB", &ui.gainDb, 0.0f, 76.0f, "%.1f") && editingActiveSource) ui.ctrl.setGainDb(ui.gainDb);
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(55);
                 ImGui::InputText("Ant", ui.uhdAntenna, sizeof(ui.uhdAntenna));
@@ -1089,7 +1209,7 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::SetNextItemWidth(70);
                 ImGui::InputText("Clk", ui.uhdClock, sizeof(ui.uhdClock));
             } else if (ui.sourceIdx == 3) {
-                if (drawDeviceCombo("Device##airspy", 195.0f, ui.airspyDevices, ui.airspyDevIdx, "(No Airspy HF+ found)") && snap.running) {
+                if (drawDeviceCombo("Device##airspy", 195.0f, ui.airspyDevices, ui.airspyDevIdx, "(No Airspy HF+ found)") && editingActiveSource) {
                     startSelectedSource(ui);
                 }
                 ImGui::SameLine();
@@ -1097,16 +1217,16 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::SameLine();
                 const char* aRates[] = {"192 kSPS", "768 kSPS"};
                 ImGui::SetNextItemWidth(95);
-                if (ImGui::Combo("Rate", &ui.airspyRateIdx, aRates, 2) && snap.running) startSelectedSource(ui);
+                if (ImGui::Combo("Rate", &ui.airspyRateIdx, aRates, 2) && editingActiveSource) startSelectedSource(ui);
                 ImGui::SameLine();
-                if (ImGui::Checkbox("HF AGC", &ui.airspyAgc) && snap.running) startSelectedSource(ui);
+                if (ImGui::Checkbox("HF AGC", &ui.airspyAgc) && editingActiveSource) startSelectedSource(ui);
                 ImGui::SameLine();
-                if (ImGui::Checkbox("HF LNA", &ui.airspyLna) && snap.running) startSelectedSource(ui);
+                if (ImGui::Checkbox("HF LNA", &ui.airspyLna) && editingActiveSource) startSelectedSource(ui);
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(95);
-                if (ImGui::SliderInt("Att dB", &ui.airspyAtt, 0, 48)) ui.ctrl.setGainDb(48.0 - ui.airspyAtt);
+                if (ImGui::SliderInt("Att dB", &ui.airspyAtt, 0, 48) && editingActiveSource) ui.ctrl.setGainDb(48.0 - ui.airspyAtt);
             } else if (ui.sourceIdx == 4) {
-                if (drawDeviceCombo("Device##hackrf", 195.0f, ui.hackrfDevices, ui.hackrfDevIdx, "(No HackRF found)") && snap.running) {
+                if (drawDeviceCombo("Device##hackrf", 195.0f, ui.hackrfDevices, ui.hackrfDevIdx, "(No HackRF found)") && editingActiveSource) {
                     startSelectedSource(ui);
                 }
                 ImGui::SameLine();
@@ -1114,15 +1234,15 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::SameLine();
                 const char* hRates[] = {"2.0 MSPS", "4.0 MSPS"};
                 ImGui::SetNextItemWidth(95);
-                if (ImGui::Combo("Rate", &ui.hackrfRateIdx, hRates, 2) && snap.running) startSelectedSource(ui);
+                if (ImGui::Combo("Rate", &ui.hackrfRateIdx, hRates, 2) && editingActiveSource) startSelectedSource(ui);
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(85);
-                if (ImGui::SliderInt("LNA", &ui.hackrfLna, 0, 40) && snap.running) startSelectedSource(ui);
+                if (ImGui::SliderInt("LNA", &ui.hackrfLna, 0, 40) && editingActiveSource) startSelectedSource(ui);
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(85);
-                if (ImGui::SliderInt("VGA", &ui.hackrfVga, 0, 62)) ui.ctrl.setGainDb(double(ui.hackrfVga));
+                if (ImGui::SliderInt("VGA", &ui.hackrfVga, 0, 62) && editingActiveSource) ui.ctrl.setGainDb(double(ui.hackrfVga));
                 ImGui::SameLine();
-                if (ImGui::Checkbox("Amp", &ui.hackrfAmp) && snap.running) startSelectedSource(ui);
+                if (ImGui::Checkbox("Amp", &ui.hackrfAmp) && editingActiveSource) startSelectedSource(ui);
             } else if (ui.sourceIdx == 5) {
                 const char* pNames[] = {"UberSDR WS/WSS", "KiwiSDR WS", "rtl_tcp"};
                 ImGui::SetNextItemWidth(135);
@@ -1161,7 +1281,8 @@ int runGuiApp(const std::string& initialIqFile) {
             if (ui.sourceIdx != 0) {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(68);
-                if (ImGui::InputDouble("LO kHz", &ui.loOffsetKHz, 0.0, 0.0, "%.0f", ImGuiInputTextFlags_EnterReturnsTrue)) {
+                if (ImGui::InputDouble("LO kHz", &ui.loOffsetKHz, 0.0, 0.0, "%.0f", ImGuiInputTextFlags_EnterReturnsTrue) &&
+                    editingActiveSource) {
                     ui.ctrl.setLoOffsetHz(ui.loOffsetKHz * 1000.0);
                 }
                 if (ImGui::IsItemHovered()) {
@@ -1339,12 +1460,27 @@ int runGuiApp(const std::string& initialIqFile) {
             ImGui::InvisibleButton("FftClickZone", ImVec2(plotW, fftH));
             if (ImGui::IsItemHovered()) {
                 const float mx = std::clamp((ImGui::GetMousePos().x - p0.x) / plotW, 0.0f, 1.0f);
-                const double clickOffHz = viewMinOff + double(mx) * viewSpanHz;
+                const double maxClickOff = std::max(0.0, snap.sampleRate * 0.48);
+                const double clickOffHz = std::clamp(viewMinOff + double(mx) * viewSpanHz, -maxClickOff, maxClickOff);
                 const double hoverHz = snap.centerHz + clickOffHz;
                 ImGui::SetTooltip("%.3f kHz (%+.1f kHz)", hoverHz / 1000.0, clickOffHz / 1000.0);
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                    ui.tuneOffsetHz = float(clickOffHz);
-                    ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
+                    if (snap.running && ui.activeSourceIdx >= 0 && ui.activeSourceIdx < int(ui.tuneOffsetBySource.size())) {
+                        ui.ctrl.setTuneOffsetHz(clickOffHz);
+                        ui.tuneOffsetBySource[size_t(ui.activeSourceIdx)] = float(clickOffHz);
+                        if (ui.activeSourceIdx == 0 && !ui.activeFilePath.empty()) {
+                            ui.fileOffsetOwnerPath = ui.activeFilePath;
+                        }
+                        if (ui.activeSourceIdx == ui.sourceIdx) {
+                            ui.tuneOffsetHz = float(clickOffHz);
+                        }
+                    } else {
+                        ui.tuneOffsetHz = float(clickOffHz);
+                        ui.tuneOffsetBySource[size_t(ui.sourceIdx)] = ui.tuneOffsetHz;
+                        if (ui.sourceIdx == 0) {
+                            ui.fileOffsetOwnerPath = normalizeUiPath(ui.filePath);
+                        }
+                    }
                 }
             }
 
@@ -1490,8 +1626,13 @@ int runGuiApp(const std::string& initialIqFile) {
                         if (isDir) {
                             reloadBrowserDir(ui, entry.path().string());
                         } else {
-                            std::snprintf(ui.filePath, sizeof(ui.filePath), "%s", entry.path().string().c_str());
+                            const std::string chosenPath = entry.path().string();
+                            if (chosenPath != ui.filePath) {
+                                ui.tuneOffsetBySource[0] = 0.0f;
+                            }
+                            std::snprintf(ui.filePath, sizeof(ui.filePath), "%s", chosenPath.c_str());
                             ui.sourceIdx = 0;
+                            ui.tuneOffsetHz = ui.tuneOffsetBySource[0];
                             startSelectedSource(ui);
                             ImGui::CloseCurrentPopup();
                         }
@@ -1508,8 +1649,13 @@ int runGuiApp(const std::string& initialIqFile) {
                 if (entry.is_directory(ec)) {
                     reloadBrowserDir(ui, entry.path().string());
                 } else {
-                    std::snprintf(ui.filePath, sizeof(ui.filePath), "%s", entry.path().string().c_str());
+                    const std::string chosenPath = entry.path().string();
+                    if (chosenPath != ui.filePath) {
+                        ui.tuneOffsetBySource[0] = 0.0f;
+                    }
+                    std::snprintf(ui.filePath, sizeof(ui.filePath), "%s", chosenPath.c_str());
                     ui.sourceIdx = 0;
+                    ui.tuneOffsetHz = ui.tuneOffsetBySource[0];
                     startSelectedSource(ui);
                     ImGui::CloseCurrentPopup();
                 }

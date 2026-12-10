@@ -13,6 +13,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -66,17 +67,17 @@ public:
     PlayerController(const PlayerController&) = delete;
     PlayerController& operator=(const PlayerController&) = delete;
 
-    bool startFile(const FileSourceConfig& cfg, bool enableAudio = true);
-    bool startRtlSdr(const RtlSdrConfig& cfg, bool enableAudio = true);
-    bool startUhd(const UhdConfig& cfg, bool enableAudio = true);
-    bool startAirspyHf(const AirspyHfConfig& cfg, bool enableAudio = true);
-    bool startHackRf(const HackRfConfig& cfg, bool enableAudio = true);
-    bool startNetwork(const NetIqConfig& cfg, bool enableAudio = true);
+    bool startFile(const FileSourceConfig& cfg, bool enableAudio = true, std::optional<double> initialTuneOffsetHz = std::nullopt);
+    bool startRtlSdr(const RtlSdrConfig& cfg, bool enableAudio = true, std::optional<double> initialTuneOffsetHz = std::nullopt);
+    bool startUhd(const UhdConfig& cfg, bool enableAudio = true, std::optional<double> initialTuneOffsetHz = std::nullopt);
+    bool startAirspyHf(const AirspyHfConfig& cfg, bool enableAudio = true, std::optional<double> initialTuneOffsetHz = std::nullopt);
+    bool startHackRf(const HackRfConfig& cfg, bool enableAudio = true, std::optional<double> initialTuneOffsetHz = std::nullopt);
+    bool startNetwork(const NetIqConfig& cfg, bool enableAudio = true, std::optional<double> initialTuneOffsetHz = std::nullopt);
     void stop();
 
     void setCenterFrequency(double hz);
     void setDisplayCenterHz(double hz) { centerHz_.store(hz, std::memory_order_relaxed); }
-    void setLoOffsetHz(double hz);
+    void setLoOffsetHz(double hz, bool applyToSource = true);
     void setTuneOffsetHz(double offsetHz);
     void setChannelBandwidthHz(double halfBwHz);
     void setGainDb(double gainDb);
@@ -91,6 +92,7 @@ public:
     int audioOutputDevice() const { return audio_.outputDevice(); }
     bool startWavRecording(const std::string& path) { return audio_.startWavRecording(path); }
     void stopWavRecording() { audio_.stopWavRecording(); }
+    std::string recordingPath() const { return audio_.recordingPath(); }
     void setFftRange(float minDb, float maxDb) { fft_.setDisplayRange(minDb, maxDb); }
 
     UiSnapshot snapshot() const;
@@ -102,7 +104,8 @@ private:
         double sampleRate = 48000.0;
     };
 
-    bool startWithSource(std::unique_ptr<IqSource> src, double centerHz, bool enableAudio);
+    bool startWithSource(std::unique_ptr<IqSource> src, double centerHz, bool enableAudio,
+                         std::optional<double> initialTuneOffsetHz = std::nullopt);
     void onIqData(const std::complex<float>* samples, size_t count, double sampleRate);
     void decoderWorker();
     void updateTextAndMetrics(const drm::Status& st);
