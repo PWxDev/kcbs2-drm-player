@@ -97,6 +97,7 @@ jobs:
             mingw-w64-ucrt-x86_64-rtl-sdr
             mingw-w64-ucrt-x86_64-hackrf
             mingw-w64-ucrt-x86_64-libsndfile
+            mingw-w64-ucrt-x86_64-libusb
 
       - name: Build & Package (Windows)
         if: matrix.os_name == 'windows-x86_64'
@@ -109,6 +110,16 @@ jobs:
           mkdir -p "dist/${PKG_DIR}/docs"
           cp build/kcbs2-drm-player.exe LICENSE README.md HISTORY.md ACKNOWLEDGMENTS.md "dist/${PKG_DIR}/"
           cp docs/screenshot-main.png "dist/${PKG_DIR}/docs/"
+          curl -fsSL https://github.com/airspy/airspyhf/archive/refs/heads/master.tar.gz -o /tmp/airspyhf.tar.gz
+          rm -rf /tmp/airspyhf-src /tmp/airspyhf-build
+          mkdir -p /tmp/airspyhf-src
+          tar -xzf /tmp/airspyhf.tar.gz -C /tmp/airspyhf-src
+          cmake -S /tmp/airspyhf-src/airspyhf-master -B /tmp/airspyhf-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DINSTALL_UDEV_RULES=OFF
+          cmake --build /tmp/airspyhf-build -j"$(nproc)"
+          find /tmp/airspyhf-build -name '*airspyhf*.dll' -exec cp {} "dist/${PKG_DIR}/" \;
           shopt -s nullglob
           for dll in /ucrt64/bin/librtlsdr*.dll /ucrt64/bin/libhackrf*.dll /ucrt64/bin/libsndfile*.dll; do
             cp "$dll" "dist/${PKG_DIR}/"

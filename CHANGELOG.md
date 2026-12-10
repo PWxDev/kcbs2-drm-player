@@ -5,7 +5,7 @@ All notable changes to `kcbs2-drm-player` are documented in this file.
 ## [Unreleased]
 
 ### Fixed
-- **Windows Runtime DLL Bundling**: Windows release packages now include `librtlsdr` (with `libusb-1.0.dll`), `libhackrf`, and `libsndfile` (with FLAC/Ogg/Vorbis/Opus transitive dependencies) from MSYS2 UCRT64, add `librtlsdr-0.dll` / `libhackrf-0.dll` lookup candidates, and verify standalone `--list-backends` execution under a clean Windows `PATH`.
+- **Windows Runtime DLL Bundling**: Windows release packages now include `librtlsdr` (with `libusb-1.0.dll`), `libairspyhf` (built from `airspy/airspyhf`), `libhackrf`, and `libsndfile` (with FLAC/Ogg/Vorbis/Opus transitive dependencies), add `librtlsdr-0.dll` / `libairspyhf-0.dll` / `libairspyhf-1.dll` / `libhackrf-0.dll` lookup candidates, and verify standalone `--list-backends` execution under a clean Windows `PATH`.
 - **Console Noise**: Silenced harmless Dream startup codec probe logs (`No usable FAAD2/FAAC/Opus library found`, `FDK-AAC library found`) from `stderr` unless compiled with `-DKCBS2_DREAM_VERBOSE_CODECS` (EVS and FDK-AAC decoders remain statically built-in).
 
 ### Improved

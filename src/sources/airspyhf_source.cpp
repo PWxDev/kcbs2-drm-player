@@ -27,7 +27,7 @@ struct AirspyHfApi {
     AirspyHfApi() {
         handle = dynlibOpen({
 #ifdef _WIN32
-            "airspyhf.dll", "libairspyhf.dll"
+            "airspyhf.dll", "libairspyhf.dll", "libairspyhf-0.dll", "libairspyhf-1.dll"
 #elif defined(__APPLE__)
             "libairspyhf.1.dylib", "libairspyhf.0.dylib", "libairspyhf.dylib",
             "/opt/homebrew/lib/libairspyhf.dylib", "/usr/local/lib/libairspyhf.dylib"
