@@ -89,14 +89,19 @@ add_executable(kcbs2-drm-player
     src/sources/net_iq_source.cpp
 )
 
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/version_info.h"
+"#pragma once
+#define KCBS2_VERSION_DISPLAY \"${KCBS2_VERSION_DISPLAY}\"
+#define KCBS2_GIT_DESCRIBE \"${KCBS2_GIT_DESCRIBE}\"
+#define KCBS2_GIT_SHA \"${KCBS2_GIT_SHA}\"
+#define KCBS2_BUILD_NUMBER \"${KCBS2_BUILD_NUMBER}\"
+"
+)
+
 target_include_directories(kcbs2-drm-player PRIVATE
     src
-)
-target_compile_definitions(kcbs2-drm-player PRIVATE
-    KCBS2_VERSION_DISPLAY="${KCBS2_VERSION_DISPLAY}"
-    KCBS2_GIT_DESCRIBE="${KCBS2_GIT_DESCRIBE}"
-    KCBS2_GIT_SHA="${KCBS2_GIT_SHA}"
-    KCBS2_BUILD_NUMBER="${KCBS2_BUILD_NUMBER}"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
 target_compile_options(kcbs2-drm-player PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(kcbs2-drm-player PRIVATE

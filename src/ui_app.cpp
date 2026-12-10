@@ -1,4 +1,5 @@
 #include "ui_app.h"
+#include "version_info.h"
 #include "sources/airspyhf_source.h"
 #include "sources/file_source.h"
 #include "sources/hackrf_source.h"

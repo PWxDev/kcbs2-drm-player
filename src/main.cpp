@@ -1,6 +1,7 @@
 #include "player_controller.h"
 #include "sources/iq_source.h"
 #include "ui_app.h"
+#include "version_info.h"
 
 #include <algorithm>
 #include <chrono>
