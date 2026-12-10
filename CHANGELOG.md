@@ -4,6 +4,20 @@ All notable changes to `kcbs2-drm-player` are documented in this file.
 
 ## [Unreleased]
 
+## [v0.1.4] - 2026-12-10
+
+### Added
+- **Version & Build Visibility**: Automatic git tag, short SHA, and CI run number injected via [`CMakeLists.txt`](CMakeLists.txt) (with `fetch-depth: 0` in CI) and shown in the window title, top-bar badge, and `-V` / `--version` CLI flag.
+- **Spectrum & Waterfall Zoom + Scales**: Added `Zoom` selector (`Full`, `±100k`, `±25k`) with synchronized waterfall UV cropping and zoomed click-to-tune, plus round-step `dB` vertical grid labels and bottom frequency ticks.
+- **Channel Filter, External LO, Audio Output & Settings Persistence**: Added live-switchable DRM channel `LPF` (`±7.5k`, `±5.5k`, `±12k`), external upconverter `LO kHz` offset, PortAudio output device selector (`Out`), timestamped WAV recording (`kcbs2_<freq>k_<YYYYMMDD_HHMMSS>.wav`), and automatic `config.ini` persistence.
+
+### Improved
+- **Waterfall Palette & FFT Smoothing**: Replaced the cyan-green waterfall colormap with a blue-black floor → warm yellow → orange → crimson red signal palette, tuned temporal smoothing (`alpha = 0.18`), added 3-tap spatial smoothing + pixel bin averaging/interpolation + translucent area fill, and made SDR control changes auto-apply while streaming.
+
+### Fixed
+- **CIR Plot Scaling**: Normalized CIR plot vertical range dynamically relative to each frame's peak (`[peak - 37 dB, peak + 3 dB]`) instead of clamping against fixed `[-40, +5] dB`, fixing pinned flat top-edge curves.
+- **UI Text Clipping & Korean Glyph Fallback**: Wrapped bottom-panel `4-Role EVS Modes`, `Legend`, `Service`, and `Units` lines so they never clip horizontally, and expanded ImGui Korean font glyph ranges with fullwidth forms (`～`, `％`, `（）`), `〜`, `℃`, `°`, `—`, `…`, `㎡`, and CJK punctuation so decoded bulletins no longer show `?` after numbers.
+
 ## [v0.1.3] - 2026-12-10
 
 ### Fixed

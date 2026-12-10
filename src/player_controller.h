@@ -75,7 +75,10 @@ public:
     void stop();
 
     void setCenterFrequency(double hz);
+    void setDisplayCenterHz(double hz) { centerHz_.store(hz, std::memory_order_relaxed); }
+    void setLoOffsetHz(double hz);
     void setTuneOffsetHz(double offsetHz);
+    void setChannelBandwidthHz(double halfBwHz);
     void setGainDb(double gainDb);
     void setPaused(bool paused);
     void setLoop(bool loop);
@@ -84,6 +87,8 @@ public:
 
     void setAudioVolume(float v) { audio_.setVolume(v); }
     void setAudioMuted(bool m) { audio_.setMuted(m); }
+    void setAudioOutputDevice(int deviceIndex);
+    int audioOutputDevice() const { return audio_.outputDevice(); }
     bool startWavRecording(const std::string& path) { return audio_.startWavRecording(path); }
     void stopWavRecording() { audio_.stopWavRecording(); }
     void setFftRange(float minDb, float maxDb) { fft_.setDisplayRange(minDb, maxDb); }
@@ -112,7 +117,9 @@ private:
     std::atomic<bool> audioEnabled_{true};
     std::atomic<bool> blockOnFullQueue_{false};
     std::atomic<double> centerHz_{3205000.0};
+    std::atomic<double> loOffsetHz_{0.0};
     std::atomic<double> tuneOffsetHz_{0.0};
+    std::atomic<double> chanHalfBwHz_{7500.0};
     std::atomic<uint64_t> queueDrops_{0};
 
     std::mutex queueMtx_;

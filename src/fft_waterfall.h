@@ -62,7 +62,7 @@ private:
     double centerHz_ = 0.0;
     float minDb_ = -110.0f;
     float maxDb_ = -10.0f;
-    float smoothAlpha_ = 0.35f;
+    float smoothAlpha_ = 0.18f;
     uint32_t lut_[256]{};
 };
 

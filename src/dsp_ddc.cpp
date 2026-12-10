@@ -67,6 +67,14 @@ void DspDdc::setShiftHz(double shiftHz) {
     ncoStep_ = std::complex<double>(std::cos(rad), std::sin(rad));
 }
 
+void DspDdc::setChannelBandwidthHz(double halfBwHz) {
+    halfBwHz = std::clamp(halfBwHz, 3000.0, 15000.0);
+    if (std::abs(halfBwHz - chanHalfBwHz_) > 1.0) {
+        chanHalfBwHz_ = halfBwHz;
+        channelLpf_ = makeFirStage(1, chanHalfBwHz_ / kTargetRate, 129);
+    }
+}
+
 void DspDdc::reset() {
     ncoPhase_ = {1.0, 0.0};
     ncoSampleCounter_ = 0;
@@ -83,8 +91,8 @@ void DspDdc::reset() {
 
 void DspDdc::rebuildChain() {
     stages_.clear();
-    // 129-tap +/-7.5 kHz DRM channel LPF at 48 kHz keeps +/-5 kHz DRM flat while rejecting adjacent AM carriers.
-    channelLpf_ = makeFirStage(1, 7500.0 / kTargetRate, 129);
+    // 129-tap DRM channel LPF at 48 kHz keeps +/-5 kHz DRM flat while rejecting adjacent AM carriers.
+    channelLpf_ = makeFirStage(1, chanHalfBwHz_ / kTargetRate, 129);
     double cur = inRate_;
     // Cascade clean windowed-sinc FIR decimation stages until <= 192 kHz,
     // leaving plenty of guard bandwidth around the +/-5 kHz DRM signal.

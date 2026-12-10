@@ -11,6 +11,11 @@
 
 namespace player {
 
+struct AudioDeviceInfo {
+    int index = -1; // -1 = system default
+    std::string name;
+};
+
 // Stereo 48 kHz PortAudio sink with lock-protected ring buffer + optional WAV recorder.
 class AudioOut {
 public:
@@ -19,6 +24,10 @@ public:
 
     AudioOut(const AudioOut&) = delete;
     AudioOut& operator=(const AudioOut&) = delete;
+
+    static std::vector<AudioDeviceInfo> listOutputDevices();
+    void setOutputDevice(int deviceIndex) { deviceIndex_.store(deviceIndex, std::memory_order_relaxed); }
+    int outputDevice() const { return deviceIndex_.load(std::memory_order_relaxed); }
 
     bool start();
     void stop();
@@ -56,6 +65,7 @@ private:
     size_t tail_ = 0;
     size_t size_ = 0;
 
+    std::atomic<int> deviceIndex_{-1};
     std::atomic<float> volume_{0.85f};
     std::atomic<bool> muted_{false};
     std::atomic<unsigned> underruns_{0};

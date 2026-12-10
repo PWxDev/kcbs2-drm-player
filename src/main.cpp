@@ -106,6 +106,7 @@ void printUsage(const char* argv0) {
         "  --verify-iq <path>        Run headless verification on an IQ file and exit\n"
         "  --rate <hz>               Input sample rate for raw .cf32/.cs16/.cu8 (default: 48000)\n"
         "  --max-sec <seconds>       Max seconds to process in --verify-iq (default: full file)\n"
+        "  -V, --version             Show version and build information\n"
         "  -h, --help                Show this help message\n",
         argv0
     );
@@ -129,6 +130,9 @@ int main(int argc, char** argv) {
             rawRate = std::atof(argv[++i]);
         } else if (arg == "--max-sec" && i + 1 < argc) {
             maxSec = std::atof(argv[++i]);
+        } else if (arg == "-V" || arg == "--version") {
+            std::printf("kcbs2-drm-player %s (built %s %s)\n", KCBS2_VERSION_DISPLAY, __DATE__, __TIME__);
+            return 0;
         } else if (arg == "-h" || arg == "--help") {
             printUsage(argv[0]);
             return 0;

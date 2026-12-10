@@ -77,7 +77,6 @@ bool PlayerController::startWithSource(std::unique_ptr<IqSource> src, double cen
     stop();
 
     centerHz_.store(centerHz, std::memory_order_relaxed);
-    tuneOffsetHz_.store(0.0, std::memory_order_relaxed);
     audioEnabled_.store(enableAudio, std::memory_order_relaxed);
     queueDrops_.store(0, std::memory_order_relaxed);
     fft_.reset();
@@ -139,12 +138,28 @@ void PlayerController::stop() {
 
 void PlayerController::setCenterFrequency(double hz) {
     centerHz_.store(hz, std::memory_order_relaxed);
-    if (source_) source_->setFrequency(hz);
+    if (source_) source_->setFrequency(hz + loOffsetHz_.load(std::memory_order_relaxed));
+}
+
+void PlayerController::setLoOffsetHz(double hz) {
+    loOffsetHz_.store(hz, std::memory_order_relaxed);
+    if (source_) source_->setFrequency(centerHz_.load(std::memory_order_relaxed) + hz);
 }
 
 void PlayerController::setTuneOffsetHz(double offsetHz) {
     tuneOffsetHz_.store(offsetHz, std::memory_order_relaxed);
-    ddc_.setShiftHz(offsetHz);
+}
+
+void PlayerController::setChannelBandwidthHz(double halfBwHz) {
+    chanHalfBwHz_.store(halfBwHz, std::memory_order_relaxed);
+}
+
+void PlayerController::setAudioOutputDevice(int deviceIndex) {
+    audio_.setOutputDevice(deviceIndex);
+    if (running_.load(std::memory_order_relaxed) && audioEnabled_.load(std::memory_order_relaxed)) {
+        audio_.stop();
+        audio_.start();
+    }
 }
 
 void PlayerController::setGainDb(double gainDb) {
@@ -249,6 +264,7 @@ void PlayerController::decoderWorker() {
         }
         queueCv_.notify_all();
 
+        ddc_.setChannelBandwidthHz(chanHalfBwHz_.load(std::memory_order_relaxed));
         ddc_.configure(chunk.sampleRate, tuneOffsetHz_.load(std::memory_order_relaxed));
         ddc_.process(chunk.samples.data(), chunk.samples.size(), buf48);
         if (!buf48.empty()) {

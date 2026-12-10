@@ -46,6 +46,33 @@ AudioOut::~AudioOut() {
     stop();
 }
 
+std::vector<AudioDeviceInfo> AudioOut::listOutputDevices() {
+    std::vector<AudioDeviceInfo> out;
+    out.push_back({-1, "System Default"});
+    bool needTerm = false;
+    PaDeviceIndex cnt = Pa_GetDeviceCount();
+    if (cnt == paNotInitialized) {
+        PaError err = paNoError;
+        {
+            ScopedStderrSilence quiet;
+            err = Pa_Initialize();
+        }
+        if (err != paNoError) return out;
+        needTerm = true;
+        cnt = Pa_GetDeviceCount();
+    }
+    for (PaDeviceIndex i = 0; i < cnt; ++i) {
+        const PaDeviceInfo* info = Pa_GetDeviceInfo(i);
+        if (info && info->maxOutputChannels >= 2) {
+            out.push_back({int(i), info->name ? info->name : ("Audio #" + std::to_string(i))});
+        }
+    }
+    if (needTerm) {
+        Pa_Terminate();
+    }
+    return out;
+}
+
 int AudioOut::paCallback(const void*, void* output, unsigned long frameCount,
                          const void*, unsigned long, void* userData) {
     auto* self = static_cast<AudioOut*>(userData);
@@ -90,16 +117,46 @@ bool AudioOut::start() {
     }
 
     PaStream* s = nullptr;
-    const PaError err = Pa_OpenDefaultStream(
-        &s,
-        0,
-        2,
-        paFloat32,
-        double(kAudioRate),
-        1024,
-        reinterpret_cast<PaStreamCallback*>(&AudioOut::paCallback),
-        this
-    );
+    PaError err = paInvalidDevice;
+    const int devIdx = deviceIndex_.load(std::memory_order_relaxed);
+    std::string devLabel = "Default";
+    if (devIdx >= 0 && devIdx < Pa_GetDeviceCount()) {
+        const PaDeviceInfo* info = Pa_GetDeviceInfo(devIdx);
+        if (info && info->maxOutputChannels >= 2) {
+            PaStreamParameters outParams{};
+            outParams.device = devIdx;
+            outParams.channelCount = 2;
+            outParams.sampleFormat = paFloat32;
+            outParams.suggestedLatency = info->defaultLowOutputLatency;
+            outParams.hostApiSpecificStreamInfo = nullptr;
+            err = Pa_OpenStream(
+                &s,
+                nullptr,
+                &outParams,
+                double(kAudioRate),
+                1024,
+                paNoFlag,
+                reinterpret_cast<PaStreamCallback*>(&AudioOut::paCallback),
+                this
+            );
+            if (err == paNoError && info->name) {
+                devLabel = info->name;
+            }
+        }
+    }
+    if (err != paNoError) {
+        err = Pa_OpenDefaultStream(
+            &s,
+            0,
+            2,
+            paFloat32,
+            double(kAudioRate),
+            1024,
+            reinterpret_cast<PaStreamCallback*>(&AudioOut::paCallback),
+            this
+        );
+        devLabel = "Default";
+    }
     if (err != paNoError) {
         std::lock_guard<std::mutex> lk(statusMtx_);
         status_ = std::string("PortAudio open failed: ") + Pa_GetErrorText(err);
@@ -118,7 +175,7 @@ bool AudioOut::start() {
     running_ = true;
     {
         std::lock_guard<std::mutex> lk(statusMtx_);
-        status_ = "48 kHz Stereo Active";
+        status_ = "48 kHz (" + devLabel + ")";
     }
     return true;
 }

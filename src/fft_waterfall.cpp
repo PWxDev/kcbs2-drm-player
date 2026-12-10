@@ -35,19 +35,20 @@ FftWaterfall::FftWaterfall() {
     windowNorm_ = float(wsum);
 
     smoothedDb_.assign(kFftSize, -110.0f);
-    wfRing_.assign(size_t(kFftSize) * size_t(kWfRows), packRgba(8, 10, 26));
+    wfRing_.assign(size_t(kFftSize) * size_t(kWfRows), packRgba(3, 5, 12));
     accum_.reserve(kFftSize * 2);
 
-    // Classic SDR++ colormap gradient: deep navy -> blue -> cyan -> yellow -> orange -> red
+    // Deep blue-black noise floor -> royal blue -> warm yellow -> orange -> crimson red peaks
     struct Stop { float t; uint8_t r, g, b; };
     static constexpr Stop kStops[] = {
-        {0.00f,   8,  10,  28},
-        {0.22f,  16,  40, 128},
-        {0.45f,   0, 145, 220},
-        {0.66f,  72, 225, 130},
-        {0.82f, 250, 230,  40},
-        {0.93f, 255, 110,  20},
-        {1.00f, 255, 240, 240}
+        {0.00f,   3,   5,  12},
+        {0.20f,   7,  19,  51},
+        {0.42f,  15,  46, 117},
+        {0.60f,  28,  86, 181},
+        {0.76f, 242, 201,  46},
+        {0.88f, 245, 106,  20},
+        {0.96f, 224,  31,  26},
+        {1.00f, 255, 244, 194}
     };
     for (int i = 0; i < 256; ++i) {
         const float t = float(i) / 255.0f;
@@ -85,7 +86,7 @@ void FftWaterfall::reset() {
     accum_.clear();
     strideSkip_ = 0;
     std::fill(smoothedDb_.begin(), smoothedDb_.end(), minDb_);
-    std::fill(wfRing_.begin(), wfRing_.end(), packRgba(8, 10, 28));
+    std::fill(wfRing_.begin(), wfRing_.end(), packRgba(3, 5, 12));
     wfHead_ = 0;
     frameCount_ = 0;
 }
@@ -147,7 +148,8 @@ void FftWaterfall::computeFrame() {
         float& sm = smoothedDb_[size_t(i)];
         if (frameCount_ == 0) sm = db;
         else sm = (1.0f - alpha) * sm + alpha * db;
-        rowPtr[i] = dbToRgba(db);
+        const float wfDb = (frameCount_ == 0) ? db : (0.55f * db + 0.45f * sm);
+        rowPtr[i] = dbToRgba(wfDb);
     }
     ++frameCount_;
 }
@@ -155,7 +157,14 @@ void FftWaterfall::computeFrame() {
 FftWaterfall::Snapshot FftWaterfall::snapshot() const {
     std::lock_guard<std::mutex> lk(mtx_);
     Snapshot out;
-    out.spectrumDb = smoothedDb_;
+    out.spectrumDb.resize(smoothedDb_.size());
+    const size_t n = smoothedDb_.size();
+    for (size_t i = 0; i < n; ++i) {
+        const float prev = smoothedDb_[i > 0 ? (i - 1) : 0];
+        const float cur = smoothedDb_[i];
+        const float next = smoothedDb_[i + 1 < n ? (i + 1) : (n - 1)];
+        out.spectrumDb[i] = 0.2f * prev + 0.6f * cur + 0.2f * next;
+    }
     out.waterfallRgba.resize(wfRing_.size());
     // Copy newest row first (top of waterfall)
     const size_t rowBytes = size_t(kFftSize) * sizeof(uint32_t);

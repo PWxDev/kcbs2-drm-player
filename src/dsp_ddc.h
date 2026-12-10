@@ -21,10 +21,12 @@ public:
 
     void configure(double inputSampleRate, double shiftHz);
     void setShiftHz(double shiftHz);
+    void setChannelBandwidthHz(double halfBwHz);
     void reset();
 
     double inputSampleRate() const { return inRate_; }
     double shiftHz() const { return shiftHz_; }
+    double channelBandwidthHz() const { return chanHalfBwHz_; }
 
     // Processes `in` at `inputSampleRate` and appends 48 kHz baseband IQ to `out48`.
     void process(const std::complex<float>* in, size_t count, std::vector<std::complex<float>>& out48);
@@ -43,6 +45,7 @@ private:
     double inRate_ = 48000.0;
     double shiftHz_ = 0.0;
     double resampInRate_ = 48000.0;
+    double chanHalfBwHz_ = 7500.0;
 
     std::complex<double> ncoPhase_{1.0, 0.0};
     std::complex<double> ncoStep_{1.0, 0.0};
