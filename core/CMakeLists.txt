@@ -78,6 +78,7 @@ target_compile_definitions(kcbs2_drm_core PRIVATE
     HAVE_STDINT_H
     FLOATING_POINT
     EXPORT=
+    KCBS2_DREAM_NO_SOUND
     EXECUTABLE_NAME=\"kcbs2-drm-player\"
 )
 if(WIN32)

@@ -29,7 +29,7 @@
 #ifndef _SOUND_H
 #define _SOUND_H
 
-#if defined(WIN32) && !defined(USE_PORTAUDIO) && !defined(USE_JACK) && !defined(QT_MULTIMEDIA_LIB)
+#if defined(WIN32) && !defined(USE_PORTAUDIO) && !defined(USE_JACK) && !defined(QT_MULTIMEDIA_LIB) && !defined(KCBS2_DREAM_NO_SOUND)
 /* mmsystem sound interface */
 # include "../windows/Sound.h"
 #else
