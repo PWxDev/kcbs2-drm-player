@@ -4,6 +4,17 @@ All notable changes to `kcbs2-drm-player` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- Parse KiwiSDR IQ timestamps, negotiate sample rates and preserve rtl_tcp sample pairs across reads.
+- Verify WSS peer identity and WebSocket upgrades. Bound fragmented messages and report server errors.
+- Handle Unicode filenames on Windows and reject incomplete raw IQ frames.
+- Skip HackRF enumeration if USB initialization fails.
+- Display DRM Mode A correctly and make the controls accessible on smaller screens.
+
+### Added
+- Automatic channel filtering for wide DRM, headless --offset-hz and --lpf-hz, signed 8-bit IQ, opt-in reconnect, and audio output refresh.
+- Project attribution, a Windows icon and file version, strict package checks and file/network/TLS regression tests.
+
 ## [v0.1.4] - 2026-12-10
 
 ### Added

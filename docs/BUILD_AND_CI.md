@@ -44,11 +44,11 @@ Hardware SDR drivers and `libsndfile` are loaded dynamically at startup (`dlopen
 
 ### Windows (`MSYS2 UCRT64`)
 - Configure with `-G Ninja` under the `UCRT64` MSYS2 shell.
-- **Airspy HF+ DLL**: MSYS2 UCRT64 does not ship `libairspyhf`, and upstream `airspyhf`'s top-level CMake searches for legacy `pthreadGC2.dll`. CI builds `airspyhf-master/libairspyhf` directly as a subdirectory (`-DCMAKE_POLICY_VERSION_MINIMUM=3.5`) to produce `libairspyhf*.dll`.
-- **Bundling DLLs**: CI explicitly copies `librtlsdr*.dll`, `libhackrf*.dll`, `libsndfile*.dll`, and `*airspyhf*.dll`, then runs a 4-pass `ldd` closure over the `.exe` and copied DLLs to pull transitive `/ucrt64/bin/*.dll` dependencies (such as `libusb-1.0.dll`, `libFLAC`, `libvorbis`, `libopus`).
+- **Airspy HF+ DLL**: MSYS2 UCRT64 does not ship `libairspyhf`, and upstream `airspyhf`'s top-level CMake searches for legacy `pthreadGC2.dll`. CI builds `libairspyhf` directly as a subdirectory (`-DCMAKE_POLICY_VERSION_MINIMUM=3.5`) to produce `libairspyhf*.dll`.
+- **Bundling DLLs**: CI explicitly copies `librtlsdr*.dll`, `libhackrf*.dll`, `libsndfile*.dll`, and `*airspyhf*.dll`, then runs an iterative `ldd` closure over the `.exe` and copied DLLs to pull transitive `/ucrt64/bin/*.dll` dependencies (such as `libusb-1.0.dll`, `libFLAC`, `libvorbis`, `libopus`).
 - **Standalone verification**: CI tests the packaged directory with a stripped `PATH`:
   ```bash
-  PATH="/c/Windows/System32:/c/Windows" ./kcbs2-drm-player.exe --list-backends
+  PATH="/c/Windows/System32:/c/Windows" ./kcbs2-drm-player.exe --check-package
   ```
 - Source compatibility notes: `WIN32_LEAN_AND_MEAN` avoids `std::byte` vs. `<rpcndr.h>` `byte` conflicts; `ui_app.cpp` provides an OpenGL 1.1 fallback for `GL_CLAMP_TO_EDGE`; `net_iq_source.cpp` uses Winsock2; `player_controller.cpp` uses `localtime_s`.
 
@@ -57,3 +57,21 @@ Hardware SDR drivers and `libsndfile` are loaded dynamically at startup (`dlopen
 - **Matrix**: Builds `linux-x86_64` (`ubuntu-24.04`), `macos-arm64` (`macos-15`), and `windows-x86_64` (`windows-latest` + `msys2/setup-msys2@v2`) with `fetch-depth: 0` so `git describe` resolves version tags accurately.
 - **Validation & Checksums**: Every job runs `--list-backends` on the built binary and emits `.tar.gz` / `.zip` archives alongside `.sha256` files.
 - **Tag Releases (`refs/tags/v*`)**: Downloads all three platform artifacts, extracts the matching `## [vX.Y.Z]` section from [../CHANGELOG.md](../CHANGELOG.md) (falling back to `git log` if absent), appends SHA-256 checksums and a compare link, and creates/updates the GitHub Release.
+
+## 6. Testing inputs
+
+Install Python 3, libsndfile and the OpenSSL command-line tools. Configure with
+-DKCBS2_INPUT_TESTS=ON and run the following after building.
+
+    ctest --test-dir build --output-on-failure
+
+Tests generate tiny synthetic samples and an ephemeral local certificate in the
+build directory. Network tests bind only to loopback. The backend probe enumerates devices without starting reception. No radio is needed.
+Use a locally held ordinary DRM capture for an additional playback check.
+
+    ./build/kcbs2-drm-player --verify-iq recording.wav --max-sec 20
+
+Use --offset-hz for off-center captures. Use --lpf-hz to set a manual filter half-width in Hz.
+Check FAC, SDC, PCM count, clips and drops. The synthetic tests do not replace
+device or playback validation. The Windows package check requires libsndfile,
+RTL-SDR, Airspy HF+ and HackRF. UHD remains optional.

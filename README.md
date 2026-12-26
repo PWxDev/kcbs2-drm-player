@@ -1,5 +1,7 @@
 # kcbs2-drm-player
 
+[PWxDev](https://github.com/PWxDev/kcbs2-drm-player) · [Authors](AUTHORS.md) · [Windows guide](docs/WINDOWS.md)
+
 A standalone, native C++17 desktop player and real-time decoder for **KCBS-2** (`조선중앙제2라지오방송`) DRM shortwave transmissions (`3205 kHz` / `6140 kHz`), extracted from our `sdrpp` research workspace into an independent cross-source OpenGL / Dear ImGui / PortAudio application.
 
 Instead of offline Python batch scripts, `kcbs2-drm-player` runs the full **DRM Mode B → 716 B DU → 1,200 ms 4-Role EVS 13.2 kbps** decryption and synthesis pipeline in real time (~330 ms mean vs. 1,200 ms superframe budget), complete with live RF FFT, waterfall, constellations, channel impulse response, 4-role EVS mode telemetry, and Korean UTF-16LE live subtitles.
@@ -13,7 +15,7 @@ Instead of offline Python batch scripts, `kcbs2-drm-player` runs the full **DRM 
 ### Multiple IQ Input Backends
 All hardware and audio-container libraries are loaded cleanly at runtime via `dlopen` (so the binary compiles without every vendor `-dev` package installed and adapts automatically to installed libraries):
 
-1. **Local IQ Files**: `.cf32` / `.raw` / `.iq` (float32 stereo), `.cs16`, `.cu8`, and `.flac` / `.wav` (via `libsndfile.so.1`, compatible with UberSDR `iq48` FLAC and KiwiSDR IQ WAV recordings), with seek, pause/resume, loop, and playback speed (`0.5x`–`4x`).
+1. **Local IQ Files**: `.cf32` / `.raw` / `.iq` (float32 stereo), `.cs8` (signed 8-bit), `.cs16`, `.cu8`, and `.flac` / `.wav` (via `libsndfile.so.1`, compatible with UberSDR `iq48` FLAC and KiwiSDR IQ WAV recordings), with seek, pause/resume, loop, and playback speed (`0.5x`–`4x`).
 2. **RTL-SDR** (`librtlsdr.so.0`): configurable sample rate, manual/AGC gain, and Q-branch direct sampling (`0=Off, 1=I, 2=Q`) for HF (`3205` / `6140 kHz`).
 3. **USRP B210 / UHD** (`libuhd.so` C API): device args, clock source, RX antenna, sample rate, center frequency, and gain.
 4. **Airspy HF+ / Discovery** (`libairspyhf.so.1`): `192` / `768 kSPS`, HF AGC, HF LNA, and attenuator control.
@@ -22,6 +24,12 @@ All hardware and audio-container libraries are loaded cleanly at runtime via `dl
    - **UberSDR** WebSocket (`ws://` and `wss://` `/ws?...&mode=iq48`)
    - **KiwiSDR** WebSocket IQ mode (`ws://host:port/<ts>/SND`)
    - **`rtl_tcp`** (`tcp://host:port`)
+
+### Input controls
+
+- **LPF → Auto** starts at ±7.5 kHz and widens to ±15 kHz for 18/20 kHz DRM when the input rate is at least 32 kHz and valid FAC signals wide occupancy. Existing manual settings are preserved.
+- **Retry** applies to the next network start. It defaults to off. With Retry enabled the player backs off from 1 to 30 seconds on disconnection. Check the displayed server error before retrying authentication or certificate failures.
+- **Refresh audio** reopens the output after a device change.
 
 ### Real-Time Signal Processing & Visualization
 - **DDC & Anti-Alias Resampler (`src/dsp_ddc.*`)**: NCO frequency translation + cascaded Blackman-Harris windowed-sinc FIR decimation + SpeexDSP resampling to `48,000 Hz`.
