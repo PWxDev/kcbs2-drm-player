@@ -30,13 +30,14 @@ private:
     struct SocketConn;
 
     void runLoop();
+    void runSession();
     void runRtlTcp(SocketConn& conn);
     void runWebSocket(SocketConn& conn);
     bool sendWsText(SocketConn& conn, const std::string& text);
-    bool sendWsTextLocked(SocketConn& conn, const std::string& text);
+    bool sendWsFrame(SocketConn& conn, uint8_t opcode, const std::string& text);
     bool sendRtlTcpCmd(SocketConn& conn, uint8_t cmd, uint32_t param);
     bool sendRtlTcpCmdLocked(SocketConn& conn, uint8_t cmd, uint32_t param);
-    bool sendFrequencyLocked(SocketConn& conn, double hz);
+    bool sendFrequency(SocketConn& conn, double hz);
     void setStatus(const std::string& s);
 
     NetIqConfig cfg_;
@@ -51,6 +52,7 @@ private:
     std::mutex txMtx_;
     SocketConn* activeConn_ = nullptr;
     bool protocolReady_ = false;
+    bool retryable_ = true;
     std::thread worker_;
     mutable std::mutex statusMtx_;
     std::string status_{"Idle"};

@@ -108,6 +108,7 @@ struct AppUiState {
     int netPort = 443;
     char netPath[256] = "/ws";
     bool netTls = true;
+    bool netReconnect = false;
     int netRtlRateIdx = 0;
 
     // Display & Audio
@@ -402,6 +403,7 @@ void startSelectedSource(AppUiState& ui) {
             cfg.port = ui.netPort;
             cfg.path = ui.netPath;
             cfg.useTls = ui.netTls;
+            cfg.autoReconnect = ui.netReconnect;
             cfg.centerHz = hwHz;
             cfg.rtlTcpSampleRate = kRtlRates[ui.netRtlRateIdx];
             cfg.rtlTcpGainTenths = int(ui.gainDb * 10.0f);
@@ -500,6 +502,7 @@ void loadConfig(AppUiState& ui) {
         else if (k == "netHost") std::snprintf(ui.netHost, sizeof(ui.netHost), "%s", v.c_str());
         else if (k == "netPort") ui.netPort = std::atoi(v.c_str());
         else if (k == "netPath") std::snprintf(ui.netPath, sizeof(ui.netPath), "%s", v.c_str());
+        else if (k == "netReconnect") ui.netReconnect = (v == "1");
         else if (k == "netTls") ui.netTls = (v == "1");
         else if (k == "netRtlRateIdx") ui.netRtlRateIdx = std::clamp(std::atoi(v.c_str()), 0, 2);
         else if (k == "minDb") ui.minDb = float(std::atof(v.c_str()));
@@ -575,6 +578,7 @@ void saveConfig(const AppUiState& ui) {
         << "netHost=" << ui.netHost << "\n"
         << "netPort=" << ui.netPort << "\n"
         << "netPath=" << ui.netPath << "\n"
+        << "netReconnect=" << (ui.netReconnect ? 1 : 0) << "\n"
         << "netTls=" << (ui.netTls ? 1 : 0) << "\n"
         << "netRtlRateIdx=" << ui.netRtlRateIdx << "\n"
         << "minDb=" << ui.minDb << "\n"
@@ -1268,6 +1272,9 @@ int runGuiApp(const std::string& initialIqFile) {
                     ImGui::SetNextItemWidth(85);
                     ImGui::Combo("Rate", &ui.netRtlRateIdx, nrNames, 3);
                 }
+                ImGui::SameLine();
+                ImGui::Checkbox("Retry", &ui.netReconnect);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reconnect after disconnection (applied on next Start)");
             }
 
             // Common Filter, External LO Offset, and Audio Output Device at tail of row 2

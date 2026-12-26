@@ -85,6 +85,7 @@ struct NetIqConfig {
     int port = 8080;
     std::string path = "/ws";
     bool useTls = false;
+    bool autoReconnect = false;
     double centerHz = 3205000.0;
     double rtlTcpSampleRate = 1024000.0;
     int rtlTcpGainTenths = 320;
