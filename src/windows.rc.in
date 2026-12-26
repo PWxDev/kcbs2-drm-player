@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/src/player.ico"
+1 VERSIONINFO
+FILEVERSION @KCBS2_WIN_VERSION@
+PRODUCTVERSION @KCBS2_WIN_VERSION@
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "PWxDev"
+            VALUE "FileDescription", "KCBS2 DRM Player"
+            VALUE "FileVersion", "@KCBS2_VERSION_DISPLAY@"
+            VALUE "ProductName", "KCBS2 DRM Player"
+            VALUE "ProductVersion", "@KCBS2_GIT_DESCRIBE@"
+            VALUE "OriginalFilename", "kcbs2-drm-player.exe"
+            VALUE "Comments", "https://github.com/PWxDev/kcbs2-drm-player"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

@@ -103,7 +103,7 @@ target_include_directories(kcbs2-drm-player PRIVATE
     src
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
-target_compile_options(kcbs2-drm-player PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
+target_compile_options(kcbs2-drm-player PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-O2;-Wall;-Wextra;-Wno-unused-parameter>")
 target_link_libraries(kcbs2-drm-player PRIVATE
     kcbs2_drm_core
     kcbs2_imgui
@@ -117,5 +117,33 @@ target_link_libraries(kcbs2-drm-player PRIVATE
     ${CMAKE_DL_LIBS}
 )
 if(WIN32)
+    enable_language(RC)
+    set(KCBS2_WIN_VERSION "0,0,0,0")
+    if(KCBS2_GIT_DESCRIBE MATCHES "^v([0-9]+)[.]([0-9]+)[.]([0-9]+)")
+        set(KCBS2_WIN_VERSION "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0")
+    endif()
+    configure_file(src/windows.rc.in generated/windows.rc @ONLY)
+    target_sources(kcbs2-drm-player PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/windows.rc")
     target_link_libraries(kcbs2-drm-player PRIVATE ws2_32 comdlg32 shell32)
+endif()
+
+option(KCBS2_INPUT_TESTS "Enable file and loopback transport regression tests" OFF)
+if(KCBS2_INPUT_TESTS)
+    enable_testing()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(input_probe tests/input_probe.cpp src/audio_out.cpp
+        src/sources/net_iq_source.cpp src/sources/file_source.cpp)
+    target_include_directories(input_probe PRIVATE src)
+    target_link_libraries(input_probe PRIVATE PkgConfig::PORTAUDIO OpenSSL::SSL
+        OpenSSL::Crypto Threads::Threads ${CMAKE_DL_LIBS})
+    if(WIN32)
+        target_link_libraries(input_probe PRIVATE ws2_32)
+    endif()
+    add_test(NAME list_backends COMMAND kcbs2-drm-player --list-backends)
+    set_tests_properties(list_backends PROPERTIES TIMEOUT 30)
+    foreach(suite files network tls)
+        add_test(NAME input_${suite} COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/inputs.py" $<TARGET_FILE:input_probe> ${suite})
+        set_tests_properties(input_${suite} PROPERTIES TIMEOUT 40)
+    endforeach()
 endif()

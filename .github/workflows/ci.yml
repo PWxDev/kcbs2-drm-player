@@ -40,17 +40,18 @@ jobs:
           sudo apt-get install -y \
             build-essential cmake pkg-config \
             libfftw3-dev portaudio19-dev libglfw3-dev \
-            libssl-dev zlib1g-dev libgl1-mesa-dev
+            libssl-dev zlib1g-dev libgl1-mesa-dev libsndfile1 openssl python3
 
       - name: Build & Package (Linux)
         if: matrix.os_name == 'linux-x86_64'
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DKCBS2_INPUT_TESTS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(nproc)"
+          ctest --test-dir build --output-on-failure --no-tests=error
           ./build/kcbs2-drm-player --list-backends
           PKG_DIR="kcbs2-drm-player-linux-x86_64"
           mkdir -p "dist/${PKG_DIR}/docs"
-          cp build/kcbs2-drm-player LICENSE README.md HISTORY.md ACKNOWLEDGMENTS.md "dist/${PKG_DIR}/"
+          cp build/kcbs2-drm-player LICENSE README.md AUTHORS.md HISTORY.md ACKNOWLEDGMENTS.md "dist/${PKG_DIR}/"
           cp docs/screenshot-main.png "dist/${PKG_DIR}/docs/"
           tar -C dist -czf "dist/${PKG_DIR}.tar.gz" "${PKG_DIR}"
           (cd dist && sha256sum "${PKG_DIR}.tar.gz" > "${PKG_DIR}.tar.gz.sha256")
@@ -61,19 +62,21 @@ jobs:
         if: matrix.os_name == 'macos-arm64'
         run: |
           brew update
-          brew install cmake pkg-config fftw portaudio glfw openssl@3
+          brew install cmake pkg-config fftw portaudio glfw openssl@3 libsndfile
 
       - name: Build & Package (macOS)
         if: matrix.os_name == 'macos-arm64'
         run: |
+          export PATH="$(brew --prefix openssl@3)/bin:$PATH"
           export PKG_CONFIG_PATH="$(brew --prefix)/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+          cmake -S . -B build -DKCBS2_INPUT_TESTS=ON -DCMAKE_BUILD_TYPE=Release \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
           cmake --build build -j"$(sysctl -n hw.ncpu)"
+          ctest --test-dir build --output-on-failure --no-tests=error
           ./build/kcbs2-drm-player --list-backends
           PKG_DIR="kcbs2-drm-player-macos-arm64"
           mkdir -p "dist/${PKG_DIR}/docs"
-          cp build/kcbs2-drm-player LICENSE README.md HISTORY.md ACKNOWLEDGMENTS.md "dist/${PKG_DIR}/"
+          cp build/kcbs2-drm-player LICENSE README.md AUTHORS.md HISTORY.md ACKNOWLEDGMENTS.md "dist/${PKG_DIR}/"
           cp docs/screenshot-main.png "dist/${PKG_DIR}/docs/"
           tar -C dist -czf "dist/${PKG_DIR}.tar.gz" "${PKG_DIR}"
           (cd dist && shasum -a 256 "${PKG_DIR}.tar.gz" > "${PKG_DIR}.tar.gz.sha256")
@@ -87,6 +90,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -105,18 +109,21 @@ jobs:
         if: matrix.os_name == 'windows-x86_64'
         shell: msys2 {0}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          set -e
+          cmake -S . -B build -DKCBS2_INPUT_TESTS=ON -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j"$(nproc)"
+          ctest --test-dir build --output-on-failure --no-tests=error
           ./build/kcbs2-drm-player.exe --list-backends
           PKG_DIR="kcbs2-drm-player-windows-x86_64"
           mkdir -p "dist/${PKG_DIR}/docs"
-          cp build/kcbs2-drm-player.exe LICENSE README.md HISTORY.md ACKNOWLEDGMENTS.md "dist/${PKG_DIR}/"
+          cp build/kcbs2-drm-player.exe LICENSE README.md AUTHORS.md HISTORY.md ACKNOWLEDGMENTS.md "dist/${PKG_DIR}/"
           cp docs/screenshot-main.png "dist/${PKG_DIR}/docs/"
-          curl -fsSL https://github.com/airspy/airspyhf/archive/refs/heads/master.tar.gz -o /tmp/airspyhf.tar.gz
+          AIRSPY_REV=2e2bf92e989fea791f5065caaa1d0a5b9e2c2919
+          curl -fsSL --retry 3 "https://github.com/airspy/airspyhf/archive/$AIRSPY_REV.tar.gz" -o /tmp/airspyhf.tar.gz
           rm -rf /tmp/airspyhf-src /tmp/airspyhf-build
           mkdir -p /tmp/airspyhf-src
-          tar -xzf /tmp/airspyhf.tar.gz -C /tmp/airspyhf-src
-          cmake -S /tmp/airspyhf-src/airspyhf-master/libairspyhf -B /tmp/airspyhf-build -G Ninja \
+          tar -xzf /tmp/airspyhf.tar.gz -C /tmp/airspyhf-src --strip-components=1
+          cmake -S /tmp/airspyhf-src/libairspyhf -B /tmp/airspyhf-build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build /tmp/airspyhf-build -j"$(nproc)"
@@ -125,7 +132,7 @@ jobs:
           for dll in /ucrt64/bin/librtlsdr*.dll /ucrt64/bin/libhackrf*.dll /ucrt64/bin/libsndfile*.dll; do
             cp "$dll" "dist/${PKG_DIR}/"
           done
-          for _ in 1 2 3 4; do
+          while true; do
             added=0
             for dep in $(ldd "dist/${PKG_DIR}/kcbs2-drm-player.exe" "dist/${PKG_DIR}"/*.dll 2>/dev/null | awk '/\/ucrt64\/bin\// {print $3}' | sort -u); do
               base="$(basename "$dep")"
@@ -137,7 +144,10 @@ jobs:
             [ "$added" -eq 0 ] && break
           done
           echo "=== Standalone Windows package backend check ==="
-          (cd "dist/${PKG_DIR}" && PATH="/c/Windows/System32:/c/Windows" ./kcbs2-drm-player.exe --list-backends)
+          cp docs/WINDOWS.md "dist/${PKG_DIR}/"
+          (cd "dist/${PKG_DIR}" && export PATH="/c/Windows/System32:/c/Windows" &&
+            ./kcbs2-drm-player.exe --version &&
+            ./kcbs2-drm-player.exe --check-package)
           (cd dist && cmake -E tar cf "${PKG_DIR}.zip" --format=zip -- "${PKG_DIR}")
           (cd dist && sha256sum "${PKG_DIR}.zip" > "${PKG_DIR}.zip.sha256")
           rm -rf "dist/${PKG_DIR}"

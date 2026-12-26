@@ -20,17 +20,20 @@
 
 namespace {
 
-int printBackends() {
+int printBackends(bool checkPackage) {
+    int found = 0;
     const auto backends = player::probeAllBackends();
     std::printf("Available IQ input backends:\n");
     for (const auto& b : backends) {
+        if (b.available && (b.library == "librtlsdr" || b.library == "libairspyhf" ||
+                            b.library == "libhackrf" || b.library == "libsndfile")) ++found;
         std::printf("  %-42s %-24s %s (%s)\n",
                     b.name.c_str(),
                     b.library.c_str(),
                     b.available ? "AVAILABLE" : "UNAVAILABLE",
                     b.note.c_str());
     }
-    return 0;
+    return checkPackage && found != 4 ? 1 : 0;
 }
 
 int runHeadlessVerify(const std::string& path, double sampleRate, double maxSeconds, double offsetHz, double filterHz) {
@@ -114,6 +117,7 @@ void printUsage(const char* argv0) {
     std::printf(
         "Usage: %s [options] [iq_file]\n"
         "  --list-backends           Probe dynamically loaded SDR & audio file backends\n"
+        "  --check-package           Require bundled Windows backends (no USB devices needed)\n"
         "  --verify-iq <path>        Run headless verification on an IQ file and exit\n"
         "  --rate <hz>               Input sample rate for raw .cf32/.cs16/.cs8/.cu8 (default: 48000)\n"
         "  --lpf-hz <hz>             Filter half-width, 3000..15000 (default: 0 for Auto)\n"
@@ -150,8 +154,8 @@ int main(int argc, char** argv) {
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg == "--list-backends") {
-            return printBackends();
+        if (arg == "--list-backends" || arg == "--check-package") {
+            return printBackends(arg == "--check-package");
         } else if (arg == "--verify-iq" && i + 1 < argc) {
             verifyPath = argv[++i];
         } else if ((arg == "--rate" || arg == "--max-sec" || arg == "--offset-hz" || arg == "--lpf-hz") && i + 1 < argc) {
