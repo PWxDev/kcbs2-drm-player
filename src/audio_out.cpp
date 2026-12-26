@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// KCBS2 DRM Player | PWxDev | https://github.com/PWxDev/kcbs2-drm-player
 #include "audio_out.h"
 
 #include <portaudio.h>
@@ -23,16 +25,16 @@ constexpr size_t kRingCapacityFrames = 48000 * 2; // 2 seconds max stereo buffer
 
 std::FILE* openExclusiveWavFile(const std::string& requestedPath, std::string& outFinalPath) {
     namespace fs = std::filesystem;
-    const fs::path p(requestedPath);
+    const auto p = fs::u8path(requestedPath);
     const fs::path parent = p.parent_path();
-    const std::string stem = p.stem().string();
-    const std::string ext = p.has_extension() ? p.extension().string() : ".wav";
+    const std::string stem = p.stem().u8string();
+    const std::string ext = p.has_extension() ? p.extension().u8string() : ".wav";
     for (int idx = 1; idx < 10000; ++idx) {
         const std::string cand = (idx == 1)
             ? requestedPath
-            : (parent / (stem + "_" + std::to_string(idx) + ext)).string();
+            : (parent / fs::u8path(stem + "_" + std::to_string(idx) + ext)).u8string();
 #ifdef _WIN32
-        const int fd = ::_open(cand.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+        const int fd = ::_wopen(fs::u8path(cand).c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
         if (fd >= 0) {
             std::FILE* fp = ::_fdopen(fd, "wb");
             if (!fp) {
@@ -146,7 +148,8 @@ void AudioOut::renderFrames(float* out, unsigned long frameCount) {
 }
 
 bool AudioOut::start() {
-    if (running_) return true;
+    if (running_ && stream_ && Pa_IsStreamActive(static_cast<PaStream*>(stream_)) == 1) return true;
+    if (stream_) stop();
     if (!paInitialized_) {
         PaError err = paNoError;
         {
@@ -190,6 +193,7 @@ bool AudioOut::start() {
         }
     }
     if (err != paNoError) {
+        if (devIdx >= 0) devLabel = "Default (selected device unavailable)";
         err = Pa_OpenDefaultStream(
             &s,
             0,

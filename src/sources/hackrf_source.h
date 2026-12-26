@@ -26,6 +26,7 @@ public:
     std::string statusText() const override;
 
     static bool isAvailable();
+    static std::string availabilityError();
     static std::vector<std::string> listDevices();
 
 private:

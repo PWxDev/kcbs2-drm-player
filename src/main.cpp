@@ -9,6 +9,11 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#ifdef _WIN32
+#include <filesystem>
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 namespace {
 
@@ -105,7 +110,7 @@ void printUsage(const char* argv0) {
         "Usage: %s [options] [iq_file]\n"
         "  --list-backends           Probe dynamically loaded SDR & audio file backends\n"
         "  --verify-iq <path>        Run headless verification on an IQ file and exit\n"
-        "  --rate <hz>               Input sample rate for raw .cf32/.cs16/.cu8 (default: 48000)\n"
+        "  --rate <hz>               Input sample rate for raw .cf32/.cs16/.cs8/.cu8 (default: 48000)\n"
         "  --max-sec <seconds>       Max seconds to process in --verify-iq (default: full file)\n"
         "  -V, --version             Show version and build information\n"
         "  -h, --help                Show this help message\n",
@@ -116,6 +121,19 @@ void printUsage(const char* argv0) {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    // The narrow CRT argv loses characters outside the active Windows code page.
+    int count = 0;
+    wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!wide) return 2;
+    std::vector<std::string> storage;
+    std::vector<char*> args;
+    for (int i = 0; i < count; ++i) storage.push_back(std::filesystem::path(wide[i]).u8string());
+    LocalFree(wide);
+    for (auto& arg : storage) args.push_back(arg.data());
+    argv = args.data();
+    argc = count;
+#endif
     std::string verifyPath;
     std::string initialGuiFile;
     double rawRate = 48000.0;

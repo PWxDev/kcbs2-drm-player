@@ -117,5 +117,5 @@ target_link_libraries(kcbs2-drm-player PRIVATE
     ${CMAKE_DL_LIBS}
 )
 if(WIN32)
-    target_link_libraries(kcbs2-drm-player PRIVATE ws2_32 comdlg32)
+    target_link_libraries(kcbs2-drm-player PRIVATE ws2_32 comdlg32 shell32)
 endif()

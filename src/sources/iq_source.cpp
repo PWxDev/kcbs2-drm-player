@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// KCBS2 DRM Player | PWxDev | https://github.com/PWxDev/kcbs2-drm-player
 #include "iq_source.h"
 #include "file_source.h"
 #include "rtlsdr_source.h"
@@ -9,7 +11,7 @@ namespace player {
 
 std::vector<BackendInfo> probeAllBackends() {
     std::vector<BackendInfo> out;
-    out.push_back({"IQ File (.cf32/.cs16/.cu8)", "Built-in C++ stdio", true, "Always available"});
+    out.push_back({"IQ File (.cf32/.cs16/.cs8/.cu8)", "Built-in C++ stdio", true, "Always available"});
     out.push_back({"IQ Audio (.flac/.wav via libsndfile)", "libsndfile", FileSource::isSndfileAvailable(),
                    FileSource::isSndfileAvailable() ? "Loaded dynamically" : "Not found"});
     const auto rtlDevs = RtlSdrSource::listDevices();
@@ -32,7 +34,7 @@ std::vector<BackendInfo> probeAllBackends() {
                    AirspyHfSource::isAvailable() ? ("Loaded (" + std::to_string(airspyDevs.size()) + " device(s))") : "Not found"});
     const auto hackDevs = HackRfSource::listDevices();
     out.push_back({"HackRF One", "libhackrf", HackRfSource::isAvailable(),
-                   HackRfSource::isAvailable() ? ("Loaded (" + std::to_string(hackDevs.size()) + " device(s))") : "Not found"});
+                   HackRfSource::isAvailable() ? ("Loaded (" + std::to_string(hackDevs.size()) + " device(s))") : HackRfSource::availabilityError()});
     out.push_back({"Network IQ (UberSDR / KiwiSDR / rtl_tcp)", "Sockets + OpenSSL", true, "Always available"});
     return out;
 }

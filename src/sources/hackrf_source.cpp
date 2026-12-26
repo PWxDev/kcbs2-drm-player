@@ -34,6 +34,7 @@ struct HackRfApi {
     int (*start_rx)(void*, int (*)(void*), void*) = nullptr;
     int (*stop_rx)(void*) = nullptr;
     bool ok = false;
+    int initError = 0;
 
     HackRfApi() {
         handle = dynlibOpen({
@@ -63,7 +64,15 @@ struct HackRfApi {
         dynlibSym(handle, "hackrf_start_rx", start_rx);
         dynlibSym(handle, "hackrf_stop_rx", stop_rx);
         ok = init && open && close && set_sample_rate && set_freq && start_rx && stop_rx;
-        if (ok) init();
+        if (ok) {
+            // Enumeration requires an initialized libusb context, even with no devices.
+            initError = init();
+            ok = initError == 0;
+        }
+    }
+
+    ~HackRfApi() {
+        if (ok && exit) exit();
     }
 };
 
@@ -75,6 +84,11 @@ HackRfApi& hackrfApi() {
 
 bool HackRfSource::isAvailable() {
     return hackrfApi().ok;
+}
+
+std::string HackRfSource::availabilityError() {
+    return hackrfApi().initError == 0 ? "libhackrf missing or incompatible" :
+        "HackRF USB initialization failed (rc=" + std::to_string(hackrfApi().initError) + ")";
 }
 
 std::vector<std::string> HackRfSource::listDevices() {
@@ -126,7 +140,7 @@ int HackRfSource::rxCallback(Transfer* transfer) {
 bool HackRfSource::start(IqCallback cb) {
     stop();
     if (!hackrfApi().ok) {
-        setStatus("libhackrf.so.0 not installed");
+        setStatus(availabilityError());
         return false;
     }
     const int rc = (!cfg_.serial.empty() && hackrfApi().open_by_serial)

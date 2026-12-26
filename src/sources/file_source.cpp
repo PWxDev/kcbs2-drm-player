@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// KCBS2 DRM Player | PWxDev | https://github.com/PWxDev/kcbs2-drm-player
 #include "file_source.h"
 #include "platform_dynlib.h"
 
@@ -8,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <filesystem>
 #include <vector>
 
 namespace player {
@@ -25,7 +28,7 @@ struct SfInfo {
 
 struct SndfileApi {
     DynLibHandle handle = nullptr;
-    void* (*open)(const char* path, int mode, SfInfo* sfinfo) = nullptr;
+    void* (*open)(const std::filesystem::path::value_type*, int, SfInfo*) = nullptr;
     int (*close)(void* sndfile) = nullptr;
     int64_t (*readf_float)(void* sndfile, float* ptr, int64_t frames) = nullptr;
     int64_t (*seek)(void* sndfile, int64_t frames, int whence) = nullptr;
@@ -44,7 +47,11 @@ struct SndfileApi {
 #endif
         });
         if (!handle) return;
+#ifdef _WIN32
+        dynlibSym(handle, "sf_wchar_open", open);
+#else
         dynlibSym(handle, "sf_open", open);
+#endif
         dynlibSym(handle, "sf_close", close);
         dynlibSym(handle, "sf_readf_float", readf_float);
         dynlibSym(handle, "sf_seek", seek);
@@ -78,6 +85,9 @@ std::string expandUserPath(const std::string& raw) {
     }
     if (s.rfind("file://", 0) == 0) {
         s = s.substr(7);
+#ifdef _WIN32
+        if (s.size() >= 3 && s[0] == '/' && s[2] == ':') s.erase(0, 1);
+#endif
     }
     if (!s.empty() && s[0] == '~' && (s.size() == 1 || s[1] == '/' || s[1] == '\\')) {
         const char* home = std::getenv("HOME");
@@ -138,6 +148,15 @@ bool FileSource::seek(float norm01) {
     return true;
 }
 
+FileSource::Format FileSource::format() const {
+    const auto ext = lowerExt(cfg_.path);
+    if (ext == ".flac" || ext == ".wav" || ext == ".ogg") return Format::Sndfile;
+    if (ext == ".cs16" || ext == ".s16") return Format::Cs16;
+    if (ext == ".cu8" || ext == ".u8") return Format::Cu8;
+    if (ext == ".cs8" || ext == ".s8") return Format::Cs8;
+    return Format::Cf32;
+}
+
 bool FileSource::start(IqCallback cb) {
     stop();
     cb_ = std::move(cb);
@@ -145,14 +164,14 @@ bool FileSource::start(IqCallback cb) {
     paused_.store(false, std::memory_order_relaxed);
     progress_.store(0.0f, std::memory_order_relaxed);
 
-    const std::string ext = lowerExt(cfg_.path);
-    if (ext == ".flac" || ext == ".wav" || ext == ".ogg") {
+    const auto fmt = format();
+    if (fmt == Format::Sndfile) {
         if (!sndfileApi().ok) {
-            setStatus("libsndfile.so.1 missing; cannot open " + ext);
+            setStatus("libsndfile unavailable; cannot open " + lowerExt(cfg_.path));
             return false;
         }
         SfInfo info{};
-        void* sf = sndfileApi().open(cfg_.path.c_str(), 0x10 /* SFM_READ */, &info);
+        void* sf = sndfileApi().open(std::filesystem::u8path(cfg_.path).c_str(), 0x10 /* SFM_READ */, &info);
         if (!sf) {
             setStatus("Failed to open audio/IQ file: " + cfg_.path);
             return false;
@@ -160,13 +179,17 @@ bool FileSource::start(IqCallback cb) {
         const int sr = info.samplerate;
         const int ch = info.channels;
         sndfileApi().close(sf);
+        if (info.frames <= 0 || sr <= 0 || sr > 1000000000) {
+            setStatus("Empty or invalid audio/IQ file");
+            return false;
+        }
         if (ch != 2) {
             setStatus("Expected 2-channel stereo I/Q file, got " + std::to_string(ch) + " channels");
             return false;
         }
         sampleRate_.store(double(sr > 0 ? sr : 48000), std::memory_order_relaxed);
     } else {
-        std::ifstream f(cfg_.path, std::ios::binary | std::ios::ate);
+        std::ifstream f(std::filesystem::u8path(cfg_.path), std::ios::binary | std::ios::ate);
         if (!f) {
             setStatus("Cannot open IQ file: " + cfg_.path);
             return false;
@@ -175,7 +198,16 @@ bool FileSource::start(IqCallback cb) {
             setStatus("Empty IQ file: " + cfg_.path);
             return false;
         }
-        sampleRate_.store(cfg_.rawSampleRate > 0 ? cfg_.rawSampleRate : 48000.0, std::memory_order_relaxed);
+        const int frameSize = fmt == Format::Cf32 ? 8 : fmt == Format::Cs16 ? 4 : 2;
+        if (std::streamoff(f.tellg()) % frameSize) {
+            setStatus("Truncated raw IQ frame: " + cfg_.path);
+            return false;
+        }
+        if (!std::isfinite(cfg_.rawSampleRate) || cfg_.rawSampleRate < 1 || cfg_.rawSampleRate > 1e9) {
+            setStatus("Invalid IQ sample rate");
+            return false;
+        }
+        sampleRate_.store(cfg_.rawSampleRate, std::memory_order_relaxed);
     }
 
     running_.store(true, std::memory_order_relaxed);
@@ -192,12 +224,7 @@ void FileSource::stop() {
 }
 
 void FileSource::runLoop() {
-    const std::string ext = lowerExt(cfg_.path);
-    Format fmt = Format::Cf32;
-    if (ext == ".flac" || ext == ".wav" || ext == ".ogg") fmt = Format::Sndfile;
-    else if (ext == ".cs16" || ext == ".s16") fmt = Format::Cs16;
-    else if (ext == ".cu8" || ext == ".u8") fmt = Format::Cu8;
-
+    const auto fmt = format();
     void* sf = nullptr;
     SfInfo sfInfo{};
     std::ifstream rawFile;
@@ -205,23 +232,24 @@ void FileSource::runLoop() {
     size_t frameBytes = sizeof(std::complex<float>);
 
     if (fmt == Format::Sndfile) {
-        sf = sndfileApi().open(cfg_.path.c_str(), 0x10, &sfInfo);
-        if (!sf) {
-            setStatus("Failed to open " + cfg_.path);
+        sf = sndfileApi().open(std::filesystem::u8path(cfg_.path).c_str(), 0x10, &sfInfo);
+        if (!sf || sfInfo.channels != 2 || sfInfo.frames <= 0 || sfInfo.samplerate != sampleRate()) {
+            if (sf) sndfileApi().close(sf);
+            setStatus("File changed or could not be reopened: " + cfg_.path);
             running_.store(false, std::memory_order_relaxed);
             return;
         }
         totalFrames = sfInfo.frames;
         sampleRate_.store(double(sfInfo.samplerate), std::memory_order_relaxed);
     } else {
-        rawFile.open(cfg_.path, std::ios::binary | std::ios::ate);
+        rawFile.open(std::filesystem::u8path(cfg_.path), std::ios::binary | std::ios::ate);
         if (!rawFile) {
             setStatus("Failed to open " + cfg_.path);
             running_.store(false, std::memory_order_relaxed);
             return;
         }
         if (fmt == Format::Cs16) frameBytes = 4;
-        else if (fmt == Format::Cu8) frameBytes = 2;
+        else if (fmt == Format::Cu8 || fmt == Format::Cs8) frameBytes = 2;
         else frameBytes = 8;
         const auto fileBytes = int64_t(rawFile.tellg());
         totalFrames = fileBytes / int64_t(frameBytes);
@@ -292,14 +320,17 @@ void FileSource::runLoop() {
             u8Buf.resize(wantFrames * 2);
             rawFile.read(reinterpret_cast<char*>(u8Buf.data()), std::streamsize(wantFrames * frameBytes));
             got = size_t(rawFile.gcount()) / frameBytes;
-            constexpr float inv = 1.0f / 127.5f;
+            auto sample = [fmt](uint8_t b) {
+                if (fmt == Format::Cs8) return float(b < 128 ? int(b) : int(b) - 256) / 128.0f;
+                return (float(b) - 127.5f) / 127.5f;
+            };
             for (size_t i = 0; i < got; ++i) {
-                iqBuf[i] = {(float(u8Buf[2 * i]) - 127.5f) * inv, (float(u8Buf[2 * i + 1]) - 127.5f) * inv};
+                iqBuf[i] = {sample(u8Buf[2 * i]), sample(u8Buf[2 * i + 1])};
             }
         }
 
         if (got == 0) {
-            if (loop_.load(std::memory_order_relaxed)) {
+            if (posFrames > 0 && loop_.load(std::memory_order_relaxed)) {
                 if (fmt == Format::Sndfile) {
                     sndfileApi().seek(sf, 0, 0);
                 } else {

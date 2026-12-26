@@ -50,7 +50,7 @@ struct AppUiState {
     PlayerController ctrl;
     int sourceIdx = 0;       // 0=File, 1=RTL-SDR, 2=USRP B210, 3=AirspyHF, 4=HackRF, 5=Network
     int activeSourceIdx = -1; // sourceIdx currently streaming, or -1 when stopped
-    char filePath[512] = "";
+    char filePath[4096] = "";
     std::string activeFilePath;
     std::string fileOffsetOwnerPath;
     int fileRawRateIdx = 0; // 0=48k, 1=12k, 2=192k, 3=1024k, 4=2400k
@@ -430,12 +430,12 @@ void startSelectedSource(AppUiState& ui) {
     }
 }
 
-std::string configFilePath() {
+std::filesystem::path configFilePath() {
     namespace fs = std::filesystem;
 #ifdef _WIN32
-    const char* appdata = std::getenv("APPDATA");
-    const char* home = (appdata && appdata[0]) ? appdata : std::getenv("USERPROFILE");
-    fs::path dir = fs::path(home && home[0] ? home : ".") / "kcbs2-drm-player";
+    const wchar_t* base = _wgetenv(L"APPDATA");
+    if (!base || !*base) base = _wgetenv(L"USERPROFILE");
+    fs::path dir = fs::path(base && *base ? base : L".") / "kcbs2-drm-player";
 #else
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
     const char* home = std::getenv("HOME");
@@ -443,7 +443,7 @@ std::string configFilePath() {
         ? (fs::path(xdg) / "kcbs2-drm-player")
         : (fs::path(home && home[0] ? home : ".") / ".config" / "kcbs2-drm-player");
 #endif
-    return (dir / "config.ini").string();
+    return dir / "config.ini";
 }
 
 void loadConfig(AppUiState& ui) {
@@ -710,11 +710,11 @@ std::string shellSingleQuote(const std::string& s) {
 #endif
 
 bool isIqExtension(const std::filesystem::path& p) {
-    std::string ext = p.extension().string();
+    std::string ext = p.extension().u8string();
     for (char& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
     return ext == ".cf32" || ext == ".flac" || ext == ".wav" ||
            ext == ".cs16" || ext == ".s16" || ext == ".cu8" ||
-           ext == ".u8" || ext == ".iq" || ext == ".raw";
+           ext == ".cs8" || ext == ".s8" || ext == ".u8" || ext == ".iq" || ext == ".raw";
 }
 
 void reloadBrowserDir(AppUiState& ui, const std::string& dirPath) {
@@ -724,18 +724,18 @@ void reloadBrowserDir(AppUiState& ui, const std::string& dirPath) {
     ui.browserError.clear();
 
     std::error_code ec;
-    fs::path target = dirPath.empty() ? fs::current_path(ec) : fs::path(dirPath);
+    fs::path target = dirPath.empty() ? fs::current_path(ec) : fs::u8path(dirPath);
     if (!fs::is_directory(target, ec)) {
         const char* home = std::getenv("HOME");
         target = home ? fs::path(home) : fs::current_path(ec);
     }
-    ui.browserDir = fs::weakly_canonical(target, ec).string();
-    if (ui.browserDir.empty()) ui.browserDir = target.string();
+    ui.browserDir = fs::weakly_canonical(target, ec).u8string();
+    if (ui.browserDir.empty()) ui.browserDir = target.u8string();
 
     for (fs::directory_iterator it(target, fs::directory_options::skip_permission_denied, ec);
          !ec && it != fs::directory_iterator(); it.increment(ec)) {
         const auto& entry = *it;
-        const std::string fn = entry.path().filename().string();
+        const std::string fn = entry.path().filename().u8string();
         if (!fn.empty() && fn[0] == '.') continue;
         std::error_code dec;
         const bool isDir = entry.is_directory(dec);
@@ -751,7 +751,7 @@ void reloadBrowserDir(AppUiState& ui, const std::string& dirPath) {
         const bool da = a.is_directory(e1);
         const bool db = b.is_directory(e2);
         if (da != db) return da > db;
-        return a.path().filename().string() < b.path().filename().string();
+        return a.path().filename().u8string() < b.path().filename().u8string();
     });
 }
 
@@ -779,9 +779,9 @@ std::string resolveInitialDir(const char* filePath) {
     const std::string clean = filePath ? normalizeUiPath(filePath) : "";
     if (!clean.empty()) {
         std::error_code ec;
-        fs::path fp(clean);
-        if (fs::is_directory(fp, ec)) return fp.string();
-        if (fp.has_parent_path() && fs::is_directory(fp.parent_path(), ec)) return fp.parent_path().string();
+        const auto fp = fs::u8path(clean);
+        if (fs::is_directory(fp, ec)) return fp.u8string();
+        if (fp.has_parent_path() && fs::is_directory(fp.parent_path(), ec)) return fp.parent_path().u8string();
     }
     const char* home = std::getenv("HOME");
 #ifdef _WIN32
@@ -805,17 +805,18 @@ void launchNativeFilePicker(AppUiState& ui) {
     ui.pickerThread = std::thread([&ui, initDir]() {
         std::string selected;
 #ifdef _WIN32
-        char fileBuf[1024]{};
-        OPENFILENAMEA ofn{};
+        wchar_t fileBuf[4096]{};
+        const auto wideDir = std::filesystem::u8path(initDir);
+        OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
-        ofn.lpstrFilter = "IQ Files (*.cf32;*.flac;*.wav;*.cs16;*.cu8)\0*.cf32;*.flac;*.wav;*.cs16;*.cu8;*.iq;*.raw\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFilter = L"IQ Files (*.cf32;*.flac;*.wav;*.cs16;*.cs8;*.cu8)\0*.cf32;*.flac;*.wav;*.cs16;*.cs8;*.cu8;*.iq;*.raw\0All Files (*.*)\0*.*\0";
         ofn.lpstrFile = fileBuf;
-        ofn.nMaxFile = sizeof(fileBuf);
-        ofn.lpstrInitialDir = initDir.c_str();
-        ofn.lpstrTitle = "Select IQ File";
+        ofn.nMaxFile = sizeof(fileBuf) / sizeof(fileBuf[0]);
+        ofn.lpstrInitialDir = wideDir.c_str();
+        ofn.lpstrTitle = L"Select IQ File";
         ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-        if (GetOpenFileNameA(&ofn)) {
-            selected = fileBuf;
+        if (GetOpenFileNameW(&ofn)) {
+            selected = std::filesystem::path(fileBuf).u8string();
         }
 #elif defined(__APPLE__)
         std::string cmd = "osascript -e 'POSIX path of (choose file with prompt \"Select IQ File\")' 2>/dev/null";
@@ -833,11 +834,11 @@ void launchNativeFilePicker(AppUiState& ui) {
             const std::string dirArg = initDir + "/";
             cmd = "zenity --file-selection --title=\"Select IQ File\" --filename=" +
                   shellSingleQuote(dirArg) +
-                  " --file-filter=\"IQ Files | *.cf32 *.flac *.wav *.cs16 *.cu8 *.iq *.raw\"" +
+                  " --file-filter=\"IQ Files | *.cf32 *.flac *.wav *.cs16 *.cs8 *.cu8 *.iq *.raw\"" +
                   " --file-filter=\"All Files | *\" 2>/dev/null";
         } else if (hasExecutableInPath("kdialog")) {
             cmd = "kdialog --getopenfilename " + shellSingleQuote(initDir) +
-                  " \"*.cf32 *.flac *.wav *.cs16 *.cu8 *.iq *.raw|IQ Files\" 2>/dev/null";
+                  " \"*.cf32 *.flac *.wav *.cs16 *.cs8 *.cu8 *.iq *.raw|IQ Files\" 2>/dev/null";
         } else if (hasExecutableInPath("yad")) {
             cmd = "yad --file --title=\"Select IQ File\" --filename=" +
                   shellSingleQuote(initDir + "/") + " 2>/dev/null";
@@ -1610,11 +1611,11 @@ int runGuiApp(const std::string& initialIqFile) {
             namespace fs = std::filesystem;
             ImGui::Text("Directory: %s", ui.browserDir.c_str());
             if (ImGui::Button("Up (..)")) {
-                fs::path cur(ui.browserDir);
-                if (cur.has_parent_path()) reloadBrowserDir(ui, cur.parent_path().string());
+                const auto cur = fs::u8path(ui.browserDir);
+                if (cur.has_parent_path()) reloadBrowserDir(ui, cur.parent_path().u8string());
             }
             ImGui::SameLine();
-            if (ImGui::Checkbox("IQ files only (.cf32/.flac/.wav/.cs16/.cu8)", &ui.browserIqFilter)) {
+            if (ImGui::Checkbox("IQ files only (.cf32/.flac/.wav/.cs16/.cs8/.cu8)", &ui.browserIqFilter)) {
                 reloadBrowserDir(ui, ui.browserDir);
             }
             if (!ui.browserError.empty()) {
@@ -1625,15 +1626,15 @@ int runGuiApp(const std::string& initialIqFile) {
                 const auto& entry = ui.browserEntries[size_t(i)];
                 std::error_code ec;
                 const bool isDir = entry.is_directory(ec);
-                const std::string label = (isDir ? "[DIR] " : "      ") + entry.path().filename().string();
+                const std::string label = (isDir ? "[DIR] " : "      ") + entry.path().filename().u8string();
                 const bool sel = (i == ui.browserSelectedIdx);
                 if (ImGui::Selectable(label.c_str(), sel, ImGuiSelectableFlags_AllowDoubleClick)) {
                     ui.browserSelectedIdx = i;
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                         if (isDir) {
-                            reloadBrowserDir(ui, entry.path().string());
+                            reloadBrowserDir(ui, entry.path().u8string());
                         } else {
-                            const std::string chosenPath = entry.path().string();
+                            const std::string chosenPath = entry.path().u8string();
                             if (chosenPath != ui.filePath) {
                                 ui.tuneOffsetBySource[0] = 0.0f;
                             }
@@ -1654,9 +1655,9 @@ int runGuiApp(const std::string& initialIqFile) {
                 const auto& entry = ui.browserEntries[size_t(ui.browserSelectedIdx)];
                 std::error_code ec;
                 if (entry.is_directory(ec)) {
-                    reloadBrowserDir(ui, entry.path().string());
+                    reloadBrowserDir(ui, entry.path().u8string());
                 } else {
-                    const std::string chosenPath = entry.path().string();
+                    const std::string chosenPath = entry.path().u8string();
                     if (chosenPath != ui.filePath) {
                         ui.tuneOffsetBySource[0] = 0.0f;
                     }
