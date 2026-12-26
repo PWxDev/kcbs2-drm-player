@@ -2,18 +2,22 @@
 
 All notable changes to `kcbs2-drm-player` are documented in this file.
 
-## [Unreleased]
-
-### Fixed
-- Parse KiwiSDR IQ timestamps, negotiate sample rates and preserve rtl_tcp sample pairs across reads.
-- Verify WSS peer identity and WebSocket upgrades. Bound fragmented messages and report server errors.
-- Handle Unicode filenames on Windows and reject incomplete raw IQ frames.
-- Skip HackRF enumeration if USB initialization fails.
-- Display DRM Mode A correctly and make the controls accessible on smaller screens.
+## [v0.2.0] - 2026-12-26
 
 ### Added
-- Automatic channel filtering for wide DRM, headless --offset-hz and --lpf-hz, signed 8-bit IQ, opt-in reconnect, and audio output refresh.
-- Project attribution, a Windows icon and file version, strict package checks and file/network/TLS regression tests.
+- **Automatic Wideband DRM Channel Bandwidth**: Automatically adapts channel LPF bandwidth from FAC spectrum occupancy while preserving manual LPF overrides, adds `--offset-hz` and `--lpf-hz` CLI flags for headless verification, and reports DRM mode, spectrum occupancy, and modulation parameters.
+- **Signed 8-bit IQ & Audio Controls**: Added `CS8` / `S8` raw IQ file input support, opt-in network auto-reconnection with exponential backoff, and live audio output device refresh with fallback reporting.
+- **Windows App Identity & Packaging Validation**: Added Windows application icon (`src/player.ico`), embedded `FILEVERSION`/`PRODUCTVERSION` resources derived from git tags, `--check-package` standalone runtime DLL verification, and a dedicated Windows guide ([`docs/WINDOWS.md`](docs/WINDOWS.md)).
+- **Project Attribution & Regression Tests**: Added [`AUTHORS.md`](AUTHORS.md), SPDX license identifiers, in-app `PWxDev` attribution/repository/license display, and cross-platform CTest regression suites (`tests/inputs.py` / `tests/input_probe.cpp`) covering file input, network transport, and TLS verification on Linux, macOS, and Windows.
+
+### Improved
+- **UI Scaling & CJK Coverage**: Improved high-DPI and small-screen control layouts, expanded CJK font glyph coverage, and corrected DRM Mode A status display.
+- **Documentation**: Added [`AGENTS.md`](AGENTS.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), and updated [`docs/BUILD_AND_CI.md`](docs/BUILD_AND_CI.md) and [`README.md`](README.md) with cross-platform build, bandwidth, reconnection, and testing guides.
+
+### Fixed
+- **KiwiSDR & `rtl_tcp` Network IQ Transport**: Fixed KiwiSDR GPS IQ timestamp framing, sample-rate negotiation, `/SND` paths, and binary control messages; preserved IQ sample-pair alignment across fragmented `rtl_tcp` reads; delayed retune/gain commands until WebSocket HTTP 101 / `rtl_tcp` handshake completes; and enforced WSS TLS certificate/hostname verification, WebSocket upgrade checks, bounded fragmented messages, and server error reporting.
+- **Input & Device Robustness**: Supported Unicode file paths on Windows, rejected incomplete/misaligned raw IQ frames, validated audio file metadata, and skipped HackRF enumeration safely when USB initialization fails.
+- **Session & Recording Isolation**: Guarded live auto-apply and restart controls on the active source so editing an idle source never disrupts playback, persisted `tuneOffsetHz` per source, and created WAV recordings atomically (`O_CREAT|O_EXCL` with `_2`/`_3` suffix retry) to prevent same-second overwrites.
 
 ## [v0.1.4] - 2026-12-10
 
