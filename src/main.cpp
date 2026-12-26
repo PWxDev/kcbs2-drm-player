@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// KCBS2 DRM Player | PWxDev | https://github.com/PWxDev/kcbs2-drm-player
 #include "player_controller.h"
 #include "sources/iq_source.h"
 #include "ui_app.h"
@@ -169,6 +171,7 @@ int main(int argc, char** argv) {
             else offsetHz = value;
         } else if (arg == "-V" || arg == "--version") {
             std::printf("kcbs2-drm-player %s (built %s %s)\n", KCBS2_VERSION_DISPLAY, __DATE__, __TIME__);
+            std::puts("PWxDev | GPL-2.0-or-later | https://github.com/PWxDev/kcbs2-drm-player");
             return 0;
         } else if (arg == "-h" || arg == "--help") {
             printUsage(argv[0]);

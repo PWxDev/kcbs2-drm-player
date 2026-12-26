@@ -57,7 +57,7 @@ private:
 
     void* stream_ = nullptr;
     bool paInitialized_ = false;
-    bool running_ = false;
+    std::atomic<bool> running_{false};
 
     mutable std::mutex ringMtx_;
     std::vector<float> ring_;

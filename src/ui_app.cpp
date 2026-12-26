@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// KCBS2 DRM Player | PWxDev | https://github.com/PWxDev/kcbs2-drm-player
 #include "ui_app.h"
 #include "version_info.h"
 #include "sources/airspyhf_source.h"
@@ -167,7 +169,8 @@ void setupStyle() {
 void drawSyncPill(const char* label, bool on, ImU32 activeCol) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
-    const ImVec2 sz(64.0f, 22.0f);
+    const ImVec2 sz(std::max(52.0f, ImGui::CalcTextSize(label).x + 16.0f),
+                    ImGui::GetFrameHeight());
     const ImU32 bg = on ? activeCol : IM_COL32(45, 50, 60, 255);
     const ImU32 fg = on ? IM_COL32(15, 20, 25, 255) : IM_COL32(150, 160, 175, 255);
     dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), bg, 4.0f);
@@ -891,7 +894,11 @@ int runGuiApp(const std::string& initialIqFile) {
 #endif
 
     const std::string windowTitle = std::string("KCBS2 DRM Player ") + KCBS2_VERSION_DISPLAY;
-    GLFWwindow* window = glfwCreateWindow(1440, 920, windowTitle.c_str(), nullptr, nullptr);
+    int workX = 0, workY = 0, workW = 1440, workH = 920;
+    if (auto* monitor = glfwGetPrimaryMonitor())
+        glfwGetMonitorWorkarea(monitor, &workX, &workY, &workW, &workH);
+    GLFWwindow* window = glfwCreateWindow(std::clamp(workW - 32, 640, 1440),
+                                          std::clamp(workH - 64, 480, 920), windowTitle.c_str(), nullptr, nullptr);
     if (!window) {
         glfwTerminate();
         std::fprintf(stderr, "Failed to create GLFW window\n");
@@ -906,11 +913,21 @@ int runGuiApp(const std::string& initialIqFile) {
 
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    io.Fonts->AddFontDefault();
+    float uiScale = 1.0f;
+#ifdef _WIN32
+    float dpiX = 1, dpiY = 1;
+    glfwGetWindowContentScale(window, &dpiX, &dpiY);
+    uiScale = std::clamp(dpiY, 1.0f, 2.0f);
+    ImGui::GetStyle().ScaleAllSizes(uiScale);
+#endif
+    ImFontConfig baseFont;
+    baseFont.SizePixels = 13.0f * uiScale;
+    io.Fonts->AddFontDefault(&baseFont);
     const char* cjkCandidates[] = {
 #ifdef _WIN32
         "C:/Windows/Fonts/malgun.ttf",
         "C:/Windows/Fonts/gulim.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
 #elif defined(__APPLE__)
         "/System/Library/Fonts/AppleSDGothicNeo.ttc",
         "/Library/Fonts/AppleGothic.ttf",
@@ -944,6 +961,7 @@ int runGuiApp(const std::string& initialIqFile) {
         };
         ImFontGlyphRangesBuilder builder;
         builder.AddRanges(io.Fonts->GetGlyphRangesKorean());
+        builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
         builder.AddRanges(extraRanges);
         builder.BuildRanges(&koreanRanges);
     }
@@ -953,8 +971,10 @@ int runGuiApp(const std::string& initialIqFile) {
             ImFontConfig fcfg;
             fcfg.MergeMode = true;
             fcfg.PixelSnapH = true;
-            ui.cjkFont = io.Fonts->AddFontFromFileTTF(path, 17.0f, &fcfg, koreanRanges.Data);
+            ui.cjkFont = io.Fonts->AddFontFromFileTTF(path, 17.0f * uiScale, &fcfg, koreanRanges.Data);
+#ifndef _WIN32
             break;
+#endif
         }
     }
 
@@ -1048,7 +1068,8 @@ int runGuiApp(const std::string& initialIqFile) {
 
         // Top Bar
         {
-            ImGui::BeginChild("TopControls", ImVec2(0, 102), true);
+            ImGui::BeginChild("TopControls", ImVec2(0, ImGui::GetFrameHeightWithSpacing() * 4 + 32),
+                              true, ImGuiWindowFlags_HorizontalScrollbar);
 
             const char* sourceNames[] = {"IQ File", "RTL-SDR", "USRP B210 (UHD)", "Airspy HF+", "HackRF One", "Network IQ"};
             ImGui::SetNextItemWidth(140);
@@ -1315,8 +1336,11 @@ int runGuiApp(const std::string& initialIqFile) {
                 ImGui::EndCombo();
             }
 
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Refresh audio")) refreshAudioDevices(ui);
+
             // Status line
-            if (!ui.uiToast.empty()) {
+            if (!ui.uiToast.empty() && (snap.running || snap.sourceStatus == "Stopped")) {
                 ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%s", ui.uiToast.c_str());
             } else {
                 ImGui::TextDisabled("Status: %s | Audio: %s | Rate: %.0f Hz | Drops: %llu",
@@ -1503,7 +1527,7 @@ int runGuiApp(const std::string& initialIqFile) {
 
         // Lower Decode Details Deck
         {
-            ImGui::BeginChild("DecodeDetails", ImVec2(0, 0), false);
+            ImGui::BeginChild("DecodeDetails", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
             const float totalW = ImGui::GetContentRegionAvail().x;
             const float col1W = std::max(330.0f, totalW * 0.34f);
             const float col2W = std::max(320.0f, totalW * 0.28f);
@@ -1562,7 +1586,7 @@ int runGuiApp(const std::string& initialIqFile) {
             ImGui::SameLine();
 
             // Column 3: Service & Live Korean Text Log
-            ImGui::BeginChild("ColText", ImVec2(0, 0), true);
+            ImGui::BeginChild("ColText", ImVec2(std::max(285.0f, ImGui::GetContentRegionAvail().x), 0), true);
             ImGui::PushTextWrapPos(0.0f);
             if (!st.services.empty()) {
                 const auto& svc = st.services[0];
@@ -1680,8 +1704,11 @@ int runGuiApp(const std::string& initialIqFile) {
             ImGui::OpenPopup("Credits & Backends");
             ui.showCreditsModal = false;
         }
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(vp->WorkSize.x * .94f, vp->WorkSize.y * .90f));
         if (ImGui::BeginPopupModal("Credits & Backends", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::Text("KCBS2 DRM Player — Runtime Backends & Attribution");
+            ImGui::Text("KCBS2 DRM Player %s", KCBS2_VERSION_DISPLAY);
+            ImGui::TextUnformatted("PWxDev  |  GPL-2.0-or-later");
+            ImGui::TextUnformatted("https://github.com/PWxDev/kcbs2-drm-player");
             ImGui::Separator();
             for (const auto& b : ui.backends) {
                 ImGui::Text("%s %-36s : %s (%s)",
