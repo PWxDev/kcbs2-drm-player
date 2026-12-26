@@ -62,7 +62,7 @@ struct AppUiState {
     float tuneOffsetHz = 0.0f;
     std::array<float, 6> tuneOffsetBySource{};
     float gainDb = 38.0f;
-    int filterBwIdx = 0; // 0=+/-7.5k, 1=+/-5.5k, 2=+/-12k
+    int filterBwIdx = 3; // 0=+/-7.5k, 1=+/-5.5k, 2=+/-12k, 3=auto
     int fftZoomIdx = 0;  // 0=Full, 1=+/-100k, 2=+/-25k
 
     // Enumerated hardware & audio devices
@@ -311,7 +311,7 @@ void drawEvsTimeline(const UiSnapshot& snap, float widthPx) {
 std::string normalizeUiPath(const std::string& raw);
 
 void startSelectedSource(AppUiState& ui) {
-    static constexpr double kFilterBws[] = {7500.0, 5500.0, 12000.0};
+    static constexpr double kFilterBws[] = {7500.0, 5500.0, 12000.0, 0.0};
     const double rfHz = ui.centerKHz * 1000.0;
     const double hwHz = (ui.centerKHz + ui.loOffsetKHz) * 1000.0;
     ui.uiToast.clear();
@@ -332,7 +332,7 @@ void startSelectedSource(AppUiState& ui) {
     ui.activeFilePath.clear();
     ui.tuneOffsetHz = ui.tuneOffsetBySource[size_t(ui.sourceIdx)];
     ui.ctrl.setLoOffsetHz((ui.sourceIdx == 0) ? 0.0 : (ui.loOffsetKHz * 1000.0), false);
-    ui.ctrl.setChannelBandwidthHz(kFilterBws[std::clamp(ui.filterBwIdx, 0, 2)]);
+    ui.ctrl.setChannelBandwidthHz(kFilterBws[std::clamp(ui.filterBwIdx, 0, 3)]);
     ui.ctrl.setTuneOffsetHz(double(ui.tuneOffsetHz));
 
     bool ok = false;
@@ -480,7 +480,7 @@ void loadConfig(AppUiState& ui) {
             hasPerSourceOffset[idx] = true;
         }
         else if (k == "gainDb") ui.gainDb = float(std::atof(v.c_str()));
-        else if (k == "filterBwIdx") ui.filterBwIdx = std::clamp(std::atoi(v.c_str()), 0, 2);
+        else if (k == "filterBwIdx") ui.filterBwIdx = std::clamp(std::atoi(v.c_str()), 0, 3);
         else if (k == "fftZoomIdx") ui.fftZoomIdx = std::clamp(std::atoi(v.c_str()), 0, 2);
         else if (k == "rtlDevIdx") ui.rtlDevIdx = std::max(0, std::atoi(v.c_str()));
         else if (k == "rtlRateIdx") ui.rtlRateIdx = std::clamp(std::atoi(v.c_str()), 0, 2);
@@ -1279,12 +1279,12 @@ int runGuiApp(const std::string& initialIqFile) {
             }
 
             // Common Filter, External LO Offset, and Audio Output Device at tail of row 2
-            ImGui::SameLine();
-            static constexpr double kFilterBws[] = {7500.0, 5500.0, 12000.0};
-            const char* bwNames[] = {"±7.5k", "±5.5k", "±12k"};
+            if (ImGui::GetContentRegionAvail().x - ImGui::GetItemRectMax().x > 425) ImGui::SameLine();
+            static constexpr double kFilterBws[] = {7500.0, 5500.0, 12000.0, 0.0};
+            const char* bwNames[] = {"±7.5k", "±5.5k", "±12k", "Auto"};
             ImGui::SetNextItemWidth(76);
-            if (ImGui::Combo("LPF", &ui.filterBwIdx, bwNames, 3)) {
-                ui.ctrl.setChannelBandwidthHz(kFilterBws[std::clamp(ui.filterBwIdx, 0, 2)]);
+            if (ImGui::Combo("LPF", &ui.filterBwIdx, bwNames, 4)) {
+                ui.ctrl.setChannelBandwidthHz(kFilterBws[std::clamp(ui.filterBwIdx, 0, 3)]);
             }
             if (ui.sourceIdx != 0) {
                 ImGui::SameLine();
@@ -1528,7 +1528,7 @@ int runGuiApp(const std::string& initialIqFile) {
             ImGui::Columns(2, "MetricsCols", false);
             ImGui::Text("SNR: %.2f dB", st.snr);
             ImGui::Text("FAC: %d / %d", st.facGood, st.facTotal);
-            ImGui::Text("Mode: %c | Spec: %d", st.mode ? ('A' + st.mode) : '-', st.spectrum);
+            ImGui::Text("Mode: %c | Spec: %d", st.facGood > 0 ? ('A' + st.mode) : '-', st.spectrum);
             ImGui::Text("PCM RMS: %.4f", snap.outputRms);
             ImGui::NextColumn();
             ImGui::Text("Offset: %+.1f Hz", st.offset);

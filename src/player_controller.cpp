@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// KCBS2 DRM Player | PWxDev | https://github.com/PWxDev/kcbs2-drm-player
 #include "player_controller.h"
 #include "sources/airspyhf_source.h"
 #include "sources/file_source.h"
@@ -267,6 +269,9 @@ void PlayerController::decoderWorker() {
     bool hasValidOffset = false;
     double lastValidOff = 0.0;
     double lastSampleRate = 0.0;
+    double autoBw = 7500;
+    double lastCenter = centerHz_.load();
+    size_t samplesSinceCheck = 0;
 
     while (true) {
         IqChunk chunk;
@@ -283,7 +288,6 @@ void PlayerController::decoderWorker() {
         }
         queueCv_.notify_all();
 
-        ddc_.setChannelBandwidthHz(chanHalfBwHz_.load(std::memory_order_relaxed));
         double rawOff = tuneOffsetHz_.load(std::memory_order_relaxed);
         double validOff = sanitizeTuneOffsetHz(rawOff, chunk.sampleRate);
         if (validOff != rawOff) {
@@ -293,6 +297,14 @@ void PlayerController::decoderWorker() {
             }
             tuneOffsetHz_.compare_exchange_strong(rawOff, validOff, std::memory_order_relaxed);
         }
+        const double center = centerHz_.load();
+        if (lastCenter != center || lastValidOff != validOff || lastSampleRate != chunk.sampleRate) {
+            autoBw = 7500;
+            lastCenter = center;
+            samplesSinceCheck = 0;
+        }
+        const double requested = chanHalfBwHz_.load();
+        ddc_.setChannelBandwidthHz(requested > 0 ? requested : autoBw);
         lastValidOff = validOff;
         lastSampleRate = chunk.sampleRate;
         hasValidOffset = true;
@@ -303,9 +315,19 @@ void PlayerController::decoderWorker() {
         }
 
         const auto now = std::chrono::steady_clock::now();
-        if (now - lastStatusAt >= std::chrono::milliseconds(80)) {
+        // Check FAC in signal time as well, so accelerated file replay and live
+        // reception select the same filter within one DRM frame.
+        samplesSinceCheck += buf48.size();
+        const bool checkOccupancy = requested == 0 && chunk.sampleRate >= 32000 &&
+                                    samplesSinceCheck >= 19200;
+        if (checkOccupancy || now - lastStatusAt >= std::chrono::milliseconds(80)) {
             lastStatusAt = now;
             drm::Status st = engine.status();
+            if (checkOccupancy) {
+                samplesSinceCheck %= 19200;
+                if (st.facSync && st.facGood >= 2)
+                    autoBw = (st.spectrum == 4 || st.spectrum == 5) ? 15000.0 : 7500.0;
+            }
             updateTextAndMetrics(st);
         }
     }

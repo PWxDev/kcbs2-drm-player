@@ -122,7 +122,7 @@ private:
     std::atomic<double> centerHz_{3205000.0};
     std::atomic<double> loOffsetHz_{0.0};
     std::atomic<double> tuneOffsetHz_{0.0};
-    std::atomic<double> chanHalfBwHz_{7500.0};
+    std::atomic<double> chanHalfBwHz_{0.0};
     std::atomic<uint64_t> queueDrops_{0};
 
     std::mutex queueMtx_;

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -30,8 +31,9 @@ int printBackends() {
     return 0;
 }
 
-int runHeadlessVerify(const std::string& path, double sampleRate, double maxSeconds) {
+int runHeadlessVerify(const std::string& path, double sampleRate, double maxSeconds, double offsetHz, double filterHz) {
     player::PlayerController ctrl;
+    ctrl.setChannelBandwidthHz(filterHz);
     player::FileSourceConfig cfg;
     cfg.path = path;
     cfg.rawSampleRate = sampleRate;
@@ -41,7 +43,7 @@ int runHeadlessVerify(const std::string& path, double sampleRate, double maxSeco
     cfg.maxSeconds = maxSeconds;
 
     const auto t0 = std::chrono::steady_clock::now();
-    if (!ctrl.startFile(cfg, false)) {
+    if (!ctrl.startFile(cfg, false, offsetHz)) {
         const auto s = ctrl.snapshot();
         std::fprintf(stderr, "verify-iq failed to start: %s\n", s.sourceStatus.c_str());
         return 2;
@@ -87,6 +89,7 @@ int runHeadlessVerify(const std::string& path, double sampleRate, double maxSeco
         static_cast<unsigned long long>(snap.inputChunksDropped)
     );
 
+    std::printf("mode=%d spectrum=%d msc_qam=%d sdc_qam=%d\n", st.mode, st.spectrum, st.mscQam, st.sdcQam);
     if (!st.services.empty()) {
         const auto& svc = st.services[0];
         std::printf("service id=0x%06x label=[%s] codec=[%s]\n",
@@ -111,6 +114,8 @@ void printUsage(const char* argv0) {
         "  --list-backends           Probe dynamically loaded SDR & audio file backends\n"
         "  --verify-iq <path>        Run headless verification on an IQ file and exit\n"
         "  --rate <hz>               Input sample rate for raw .cf32/.cs16/.cs8/.cu8 (default: 48000)\n"
+        "  --lpf-hz <hz>             Filter half-width, 3000..15000 (default: 0 for Auto)\n"
+        "  --offset-hz <hz>          Tune relative to file center (default: 0)\n"
         "  --max-sec <seconds>       Max seconds to process in --verify-iq (default: full file)\n"
         "  -V, --version             Show version and build information\n"
         "  -h, --help                Show this help message\n",
@@ -138,6 +143,8 @@ int main(int argc, char** argv) {
     std::string initialGuiFile;
     double rawRate = 48000.0;
     double maxSec = 0.0;
+    double offsetHz = 0.0;
+    double filterHz = 0.0;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -145,10 +152,21 @@ int main(int argc, char** argv) {
             return printBackends();
         } else if (arg == "--verify-iq" && i + 1 < argc) {
             verifyPath = argv[++i];
-        } else if (arg == "--rate" && i + 1 < argc) {
-            rawRate = std::atof(argv[++i]);
-        } else if (arg == "--max-sec" && i + 1 < argc) {
-            maxSec = std::atof(argv[++i]);
+        } else if ((arg == "--rate" || arg == "--max-sec" || arg == "--offset-hz" || arg == "--lpf-hz") && i + 1 < argc) {
+            const char* text = argv[++i];
+            char* end = nullptr;
+            const double value = std::strtod(text, &end);
+            if (end == text || *end || !std::isfinite(value) ||
+                (arg == "--lpf-hz" && value != 0 && (value < 3000 || value > 15000)) ||
+                (arg == "--rate" && (value < 1 || value > 1e9)) ||
+                (arg == "--max-sec" && (value < 0 || value > 1e9))) {
+                std::fprintf(stderr, "Invalid number for %s\n", arg.c_str());
+                return 2;
+            }
+            if (arg == "--rate") rawRate = value;
+            else if (arg == "--max-sec") maxSec = value;
+            else if (arg == "--lpf-hz") filterHz = value;
+            else offsetHz = value;
         } else if (arg == "-V" || arg == "--version") {
             std::printf("kcbs2-drm-player %s (built %s %s)\n", KCBS2_VERSION_DISPLAY, __DATE__, __TIME__);
             return 0;
@@ -165,7 +183,7 @@ int main(int argc, char** argv) {
     }
 
     if (!verifyPath.empty()) {
-        return runHeadlessVerify(verifyPath, rawRate, maxSec);
+        return runHeadlessVerify(verifyPath, rawRate, maxSec, offsetHz, filterHz);
     }
     return player::runGuiApp(initialGuiFile);
 }
